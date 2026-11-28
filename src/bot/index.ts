@@ -6,6 +6,7 @@ import { esc, reportError, stamp } from "@/lib/adminGroup";
 import { registerStart } from "./handlers/start";
 import { registerBuy } from "./handlers/buy";
 import { registerPremiumEmoji } from "./premiumEmoji";
+import { installPremiumButtons, registerPremiumButtonsAdmin } from "./premiumButtons";
 import { registerBuyCgi } from "./handlers/buyCgi";
 import { registerServices } from "./handlers/services";
 import { registerWallet } from "./handlers/wallet";
@@ -39,8 +40,11 @@ function createBot(): Bot<BotContext> {
     await next();
   });
 
+  installPremiumButtons(bot); // ایموجی پرمیوم روی همه‌ی دکمه‌های inline (مبدل API)
   registerStart(bot);
-  registerPremiumEmoji(bot); // شناسه‌ی ایموجی پرمیوم (/setemoji /emoji)
+  registerPremiumEmoji(bot);
+  registerPremiumButtonsAdmin(bot); // /emojibtn /emojimap /emojivar (پک دکمه‌ها)
+  // ↑ پایین‌تر: شناسه‌ی ایموجی پرمیوم پرچم ایران (/setemoji /emoji) در registerPremiumEmoji
   registerAdminApi(bot); // مدیریت API دیتاسنترها (ورودی متنی کلیدها؛ باید قبل از هندلرهای عمومی message:text باشد)
   registerAdmin(bot);
   registerAdminVirt(bot); // قبل از registerAdminPanel (فالبک adm:*)
