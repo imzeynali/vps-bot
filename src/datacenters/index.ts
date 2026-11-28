@@ -10,6 +10,7 @@ import { cgiDatacenter } from "./cgi";
 import { h3cDatacenter } from "./h3c";
 import { virtuaDatacenter } from "./virtua";
 import { upcloudDatacenter } from "./upcloud";
+import { xzoneDatacenter } from "./xzone";
 
 const g = globalThis as unknown as { __dcRegistered?: boolean };
 if (!g.__dcRegistered) {
@@ -20,6 +21,7 @@ if (!g.__dcRegistered) {
   registerDatacenter(h3cDatacenter); // 🌍 بین‌الملل (3HCloud)
   registerDatacenter(virtuaDatacenter); // 🌍 بین‌الملل (Virtua.Cloud)
   registerDatacenter(upcloudDatacenter); // 🌍 بین‌الملل (UpCloud)
+  registerDatacenter(xzoneDatacenter); // 🌍 بین‌الملل (X-ZoneServers)
 }
 
 export * from "./registry";

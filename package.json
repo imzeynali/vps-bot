@@ -16,6 +16,9 @@
     "cgi:seed": "tsx --env-file=.env.local scripts/cgi-seed.ts",
     "cgi:regions": "tsx --env-file=.env.local scripts/cgi-regions.ts",
     "cgi:smoke": "tsx --env-file=.env.local scripts/cgi-smoke.ts",
+    "xzone:discover": "tsx --env-file=.env.local scripts/xzone-discover.ts",
+    "xzone:seed": "tsx --env-file=.env.local scripts/xzone-seed.ts",
+    "xzone:smoke": "tsx --env-file=.env.local scripts/xzone-smoke.ts",
     "upcloud:discover": "tsx --env-file=.env.local scripts/upcloud-discover.ts",
     "upcloud:seed": "tsx --env-file=.env.local scripts/upcloud-seed.ts",
     "upcloud:smoke": "tsx --env-file=.env.local scripts/upcloud-smoke.ts",
@@ -30,8 +33,9 @@
     "test:h3chttp": "tsx test/h3c-http.ts",
     "test:virtua": "tsx test/virtua-http.ts",
     "test:upcloud": "tsx test/upcloud-http.ts",
+    "test:xzone": "tsx test/xzone-http.ts",
     "test:cgi": "tsx --env-file=.env.local test/cgi.ts",
-    "test": "npm run test:virt && npm run test:admin && npm run test:dc && npm run test:cgi && npm run test:cgimenu && npm run test:h3chttp && npm run test:virtua && npm run test:upcloud"
+    "test": "npm run test:virt && npm run test:admin && npm run test:dc && npm run test:cgi && npm run test:cgimenu && npm run test:h3chttp && npm run test:virtua && npm run test:upcloud && npm run test:xzone"
   },
   "dependencies": {
     "grammy": "^1.30.0",

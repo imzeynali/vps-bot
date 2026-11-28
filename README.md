@@ -4,11 +4,11 @@
 روی سرور (با کاربر root) فقط یک دستور بزنید و مراحل منوی انگلیسی را دنبال کنید
 (`OWNER/REPO` را با آدرس گیت‌هاب خودتان عوض کنید):
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/imzeynali/vps-bot/main/install.sh)
+bash <(curl -Ls https://raw.githubusercontent.com/OWNER/REPO/main/install.sh)
 ```
 اگر با `sudo` اجرا می‌کنید این فرم مطمئن‌تر است:
 ```bash
-sudo bash -c "$(curl -Ls https://raw.githubusercontent.com/imzeynali/vps-bot/main/install.sh)"
+sudo bash -c "$(curl -Ls https://raw.githubusercontent.com/OWNER/REPO/main/install.sh)"
 ```
 نصب‌کننده خودکار این موارد را انجام می‌دهد: Node.js 22، PostgreSQL، Nginx، SSL رایگان (Let's Encrypt)،
 ساخت دیتابیس و جدول‌ها، build، سرویس systemd، تایمر صورتحساب هر دقیقه و ثبت وبهوک تلگرام.
@@ -165,3 +165,17 @@ Next.js حلقه پس‌زمینه ندارد؛ باید هر دقیقه این 
 - **حذف:** UpCloud فقط سرور متوقف را حذف می‌کند؛ ربات ابتدا stop سخت می‌زند و بعد با `storages=1` دیسک را هم پاک می‌کند.
 - **پسورد root:** مستندات می‌گویند تمپلیت‌های cloud-init معمولاً با کلید SSH ورود دارند. حالت پیش‌فرض `userdata` پسورد ربات را با cloud-init می‌گذارد و حالت `api` پسورد ساخته‌شده‌ی UpCloud را از پاسخ ساخت می‌خواند (`UPCLOUD_PASSWORD_MODE`). تست زنده تعیین می‌کند کدام کار می‌کند.
 - محدودیت‌ها: نصب مجدد OS پشتیبانی نمی‌شود (ریبیلد مخفی است)، توکن را می‌شود به IP محدود کرد (IP این سرور را مجاز کنید)، هزینه از اعتبار حساب UpCloud کم می‌شود و IPv4 عمومی ممکن است جدا هزینه داشته باشد.
+
+
+## X-ZoneServers (بین‌الملل)
+
+دیتاسنتر `xzone` در `src/datacenters/xzone/` است (API: https://my.x-zoneservers.com/api/v1/docs). جریان خرید استاندارد است (لوکیشن ← سیستم‌عامل ← پلن ← پرداخت).
+
+- راه‌اندازی: `vpsbot xzone` — کلید را می‌پرسد، حساب و **سقف‌ها** را نشان می‌دهد، کاتالوگ را وارد می‌کند و تست زنده را پیشنهاد می‌دهد
+- کشف: `npm run xzone:discover` — scopeها، اعتبار، لوکیشن‌ها، محصولات، ظرفیت و برآورد «سقف تعداد سرور»
+- seed: `npm run xzone:seed` — پلن‌ها غیرفعال و بدون قیمت (قیمت از پنل ادمین یا `XZ_PRICES`)
+- تست زنده: `npm run xzone:smoke -- create [osKey] [location]` و `... -- delete <id>`
+- **کلید API:** باید scopeهای `services`، `orders`، `billing` و `destructive` را داشته باشد (بعداً قابل افزودن نیست) و اگر IP allowlist دارد، IP سرور ربات مجاز باشد.
+- **رمز root:** پلتفرم رمز را خودش می‌گذارد؛ ربات بعد از آماده‌شدن سرور رمز خودش را با `POST /vps/{id}/password` ثبت می‌کند (VM باید running باشد).
+- **ریبیلد** (نصب مجدد OS) پشتیبانی می‌شود.
+- **سقف‌ها:** ۳۰ سفارش در ۱۵ دقیقه (≈ ۱۲۰ سرور در ساعت)، ۱۰۰۰ درخواست در ساعت برای هر کلید (polling هم حساب می‌شود؛ ربات سفارش را وقتی کمتر از `XZ_RATE_RESERVE` درخواست مانده نمی‌پذیرد)، اعتبار حساب X-Zone (فروش ساعتی از اعتبار کم می‌شود) و ظرفیت هر لوکیشن/محصول. مستندات سقف ثابتی برای تعداد سرور هر حساب نمی‌گویند.

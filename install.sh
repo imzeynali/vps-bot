@@ -14,7 +14,7 @@ set -uo pipefail
 cd /tmp 2>/dev/null || true
 
 # ───────────────────────────── Settings ─────────────────────────────
-INSTALLER_VERSION="1.4.1"
+INSTALLER_VERSION="1.5.0"
 DEFAULT_REPO="YOUR_GITHUB_USERNAME/vps-bot-next"   # ← replace with your own repo
 APP_USER="vpsbot"
 INSTALL_ROOT="/opt/vps-bot"
@@ -40,6 +40,7 @@ CGI_LOCS=(paris nl lv fi)
 H3C_AUTH_URL=""; H3C_USERNAME=""; H3C_PASSWORD=""; H3C_USER_DOMAIN="Default"; H3C_PROJECT=""; H3C_PROJECT_DOMAIN="Default"
 VIRTUA_API_KEY=""
 UPCLOUD_TOKEN=""
+XZ_API_KEY=""
 H3C_LOCS=(mia dfw sfo waw ala mnl)
 h3c_default_region() { case "$1" in mia) echo Miami;; dfw) echo Dallas;; sfo) echo SanFrancisco;; waw) echo Warsaw;; ala) echo Almaty;; mnl) echo Manila;; *) echo "-";; esac; }
 h3c_title() { case "$1" in mia) echo "🇺🇸 Miami";; dfw) echo "🇺🇸 Dallas";; sfo) echo "🇺🇸 San Francisco";; waw) echo "🇵🇱 Warsaw";; ala) echo "🇰🇿 Almaty";; mnl) echo "🇵🇭 Manila";; *) echo "$1";; esac; }
@@ -750,6 +751,83 @@ do_upcloud() {
   upcloud_setup
 }
 
+step_env_xzone() {
+  [[ -n "$XZ_API_KEY" ]] || return 0
+  env_put XZ_API_KEY "$XZ_API_KEY"
+  chown "$APP_USER":"$APP_USER" "$ENV_FILE"; chmod 600 "$ENV_FILE"
+}
+
+xzone_configured() { [[ -n "$(env_get XZ_API_KEY)" ]]; }
+
+# HTTP status of GET /api/v1/ with the API key (200 = good, 401/403 = rejected)
+xzone_auth_code() {
+  curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H "Authorization: Bearer $1" "https://my.x-zoneservers.com/api/v1/" 2>/dev/null || echo 000
+}
+
+ask_xzone_credentials() {
+  local code
+  XZ_API_KEY=""
+  info "X-ZoneServers: client panel → ${B}Profile → API Keys${R} (starts with ${B}fbk_${R}, shown only once)."
+  info "Tick ALL scopes: ${B}services, orders, billing, destructive${R} (scopes cannot be added later). If you set an IP allowlist, allow THIS server: $(curl -s -m 6 https://api.ipify.org 2>/dev/null)"
+  while true; do
+    prompt_secret XZ_API_KEY "X-Zone API key (hidden)"
+    code="$(xzone_auth_code "$XZ_API_KEY")"
+    if [[ "$code" == "200" ]]; then ok "X-Zone login works"; break
+    elif [[ "$code" == "401" || "$code" == "403" ]]; then warn "X-Zone rejected the key (HTTP ${code}). Check the key and its IP allowlist."
+    else
+      warn "Could not verify (HTTP ${code}) — network problem?"
+      confirm "Use this key anyway?" n && break
+    fi
+    confirm "Try again?" y || { XZ_API_KEY=""; return 0; }
+  done
+}
+
+# X-Zone wiring: shows scopes, credit, locations, products and the server-count limits, imports the catalog, optional live test.
+# Works on a fresh install and as `vpsbot xzone`.
+xzone_setup() {
+  xzone_configured || { warn "X-Zone API key is not set. Run ${B}vpsbot xzone${R}."; return 1; }
+  section "X-ZoneServers — account, catalog, limits"
+  info "Reading your X-Zone account…"
+  app_run "npm run --silent xzone:discover" || { err "Could not read the account. Check XZ_API_KEY (scopes / IP allowlist), then run: ${B}vpsbot xzone${R}"; return 1; }
+  echo
+  local locs
+  prompt locs "Locations to sell (comma separated values from the list above; empty = all available)" "$(env_get XZ_LOCATIONS || true)" '^([a-z0-9_,-]{2,200})?$' "Location values like romania,germany separated by commas (or leave empty)."
+  [[ -n "$locs" ]] && env_put XZ_LOCATIONS "$locs"
+  chown "$APP_USER":"$APP_USER" "$ENV_FILE"; chmod 600 "$ENV_FILE"
+
+  run_step "Importing the X-Zone catalog (plans, Ubuntu images, locations)" app_run "npm run --silent xzone:seed" || return 1
+  info "Plans are created ${B}inactive${R}: set their hourly price in the bot's admin panel ${B}only after${R} the live test below succeeds."
+  warn "Hourly servers are paid from your X-Zone credit balance: keep it topped up, and note the order limit (30 per 15 min) and API limit (1000 requests/hour per key)."
+
+  if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then systemctl restart "$SERVICE" && ok "Bot restarted with the new X-Zone settings."; fi
+
+  echo
+  warn "The live test orders ONE real hourly server on X-Zone (billed from your credit, cancelled right after)."
+  if confirm "Run the live create test now?" n; then
+    local out; out="$(mktemp)"
+    app_run "npm run --silent xzone:smoke -- create" 2>&1 | tee "$out"
+    local sid; sid="$(grep -o 'delete [0-9]\+' "$out" | tail -1 | awk '{print $2}')"; rm -f "$out"
+    if [[ -n "$sid" ]] && confirm "Delete the test server #${sid} now?" y; then
+      app_run "npm run --silent xzone:smoke -- delete ${sid}" || warn "Delete failed — run: cd $APP_DIR && npm run xzone:smoke -- delete ${sid}"
+    fi
+  fi
+  return 0
+}
+
+do_xzone() {
+  need_root
+  is_installed || { err "Not installed."; return 1; }
+  load_meta
+  fix_perms
+  if ! xzone_configured; then
+    info "X-Zone is not configured yet."
+    ask_xzone_credentials
+    [[ -n "$XZ_API_KEY" ]] || { info "Skipped."; return 0; }
+    step_env_xzone
+  fi
+  xzone_setup
+}
+
 step_npm_install() { app_run "npm ci --no-audit --no-fund || npm install --no-audit --no-fund"; }
 step_migrate()     { app_run "npm run migrate"; }
 step_build()       { app_run "npm run build"; }
@@ -962,14 +1040,15 @@ do_install() {
 
   section "International providers (all optional)"
   info "Choose which providers to set up now. Skipped ones stay hidden from users; add them any time later with:"
-  info "${B}vpsbot cgi${R}  |  ${B}vpsbot h3c${R}  |  ${B}vpsbot virtua${R}  |  ${B}vpsbot upcloud${R}"
-  printf "   ${CYN}1${R}  CGI (HostVDS)\n   ${CYN}2${R}  3HCloud\n   ${CYN}3${R}  Virtua.Cloud\n   ${CYN}4${R}  UpCloud\n"
+  info "${B}vpsbot cgi${R}  |  ${B}vpsbot h3c${R}  |  ${B}vpsbot virtua${R}  |  ${B}vpsbot upcloud${R}  |  ${B}vpsbot xzone${R}"
+  printf "   ${CYN}1${R}  CGI (HostVDS)\n   ${CYN}2${R}  3HCloud\n   ${CYN}3${R}  Virtua.Cloud\n   ${CYN}4${R}  UpCloud\n   ${CYN}5${R}  X-ZoneServers\n"
   local PICK=""
-  prompt PICK "Numbers separated by commas (e.g. 1,3) — Enter = skip all" "" '^([1-4](,[1-4])*)?$' "Use numbers 1-4 separated by commas (e.g. 1,3), or leave empty to skip all."
+  prompt PICK "Numbers separated by commas (e.g. 1,3) — Enter = skip all" "" '^([1-5](,[1-5])*)?$' "Use numbers 1-5 separated by commas (e.g. 1,3), or leave empty to skip all."
   if [[ ",$PICK," == *,1,* ]]; then section "International servers — CGI (HostVDS / OpenStack)"; ask_cgi_credentials; else ok "CGI skipped"; fi
   if [[ ",$PICK," == *,2,* ]]; then section "International servers — 3HCloud (OpenStack)"; ask_h3c_credentials; else ok "3HCloud skipped"; fi
   if [[ ",$PICK," == *,3,* ]]; then section "International servers — Virtua.Cloud"; ask_virtua_credentials; else ok "Virtua.Cloud skipped"; fi
   if [[ ",$PICK," == *,4,* ]]; then section "International servers — UpCloud"; ask_upcloud_credentials; else ok "UpCloud skipped"; fi
+  if [[ ",$PICK," == *,5,* ]]; then section "International servers — X-ZoneServers"; ask_xzone_credentials; else ok "X-ZoneServers skipped"; fi
 
   PORT=3000; while port_in_use "$PORT"; do PORT=$((PORT + 1)); done
   WEBHOOK_SECRET="$(openssl rand -hex 24)"
@@ -986,6 +1065,7 @@ do_install() {
   printf "  %-18s %s\n" "3HCloud"     "$([[ -n "$H3C_USERNAME" ]] && echo "configured (locations are mapped in the next step)" || echo "not configured (run: vpsbot h3c later)")"
   printf "  %-18s %s\n" "Virtua.Cloud" "$([[ -n "$VIRTUA_API_KEY" ]] && echo "configured (catalog is imported in the next step)" || echo "not configured (run: vpsbot virtua later)")"
   printf "  %-18s %s\n" "UpCloud"     "$([[ -n "$UPCLOUD_TOKEN" ]] && echo "configured (catalog is imported in the next step)" || echo "not configured (run: vpsbot upcloud later)")"
+  printf "  %-18s %s\n" "X-ZoneServers" "$([[ -n "$XZ_API_KEY" ]] && echo "configured (catalog is imported in the next step)" || echo "not configured (run: vpsbot xzone later)")"
   printf "  %-18s %s\n" "App port"   "127.0.0.1:${PORT}"
   printf "  %-18s %s\n" "Install dir" "$APP_DIR"
   echo
@@ -1004,6 +1084,7 @@ do_install() {
   run_step "Writing 3HCloud configuration"                             step_env_h3c  || return 1
   run_step "Writing Virtua configuration"                              step_env_virtua || return 1
   run_step "Writing UpCloud configuration"                             step_env_upcloud || return 1
+  run_step "Writing X-Zone configuration"                              step_env_xzone || return 1
   save_meta
   run_step "Installing dependencies (npm)"                             step_npm_install || return 1
   run_step "Creating database tables"                                  step_migrate  || return 1
@@ -1021,6 +1102,10 @@ do_install() {
   fi
   if [[ -n "$UPCLOUD_TOKEN" ]]; then
     upcloud_setup || warn "UpCloud setup is incomplete — finish it any time with: ${B}vpsbot upcloud${R}"
+    echo; section "Installing"
+  fi
+  if [[ -n "$XZ_API_KEY" ]]; then
+    xzone_setup || warn "X-Zone setup is incomplete — finish it any time with: ${B}vpsbot xzone${R}"
     echo; section "Installing"
   fi
   run_step "Building the application (this can take a few minutes)"    step_build    || return 1
@@ -1092,6 +1177,9 @@ do_update() {
     else
       run_step "Refreshing the CGI catalog"  app_run "npm run --silent cgi:seed" || warn "CGI catalog refresh failed (see $LOG_FILE)."
     fi
+  fi
+  if xzone_configured; then
+    run_step "Refreshing the X-Zone catalog" app_run "npm run --silent xzone:seed" || warn "X-Zone catalog refresh failed (see $LOG_FILE)."
   fi
   if upcloud_configured; then
     run_step "Refreshing the UpCloud catalog" app_run "npm run --silent upcloud:seed" || warn "UpCloud catalog refresh failed (see $LOG_FILE)."
@@ -1174,19 +1262,20 @@ settings_menu() {
   need_root
   is_installed || { err "Not installed."; pause; return; }
   load_meta
-  local keys=(BOT_TOKEN ADMIN_IDS SUPPORT_USERNAME CARD_NUMBER CARD_OWNER MIN_TOPUP MIN_BALANCE_TO_BUY REF_PERCENT VIRT_URL VIRT_API_KEY VIRT_API_PASS VIRT_INSECURE_TLS VIRT_USER_PREFIX VIRT_USER_DOMAIN VIRT_USER_START VPS_HOSTNAME_TEMPLATE CGI_AUTH_URL CGI_APP_CRED_ID CGI_APP_CRED_SECRET CGI_SECURITY_GROUP CGI_REGION CGI_REGION_MAP H3C_AUTH_URL H3C_USERNAME H3C_PASSWORD H3C_PROJECT H3C_USER_DOMAIN H3C_PROJECT_DOMAIN H3C_REGION_MAP H3C_NETWORK H3C_SECURITY_GROUP H3C_VOLUME_TYPE H3C_PRICES VIRTUA_API_KEY VIRTUA_PROJECT VIRTUA_PASSWORD_FIELD VIRTUA_PRICES UPCLOUD_TOKEN UPCLOUD_ZONES UPCLOUD_PASSWORD_MODE UPCLOUD_PRICES)
-  local labels=("Bot token" "Admin IDs" "Support username" "Card number" "Card owner" "Minimum top-up" "Minimum balance to buy" "Referral percent" "Virtualizor URL" "Virtualizor API key" "Virtualizor API pass" "Self-signed SSL (1/0)" "Panel user e-mail prefix" "Panel user e-mail domain" "First user number" "VPS hostname template" "CGI Keystone URL" "CGI credential ID" "CGI credential secret" "CGI security group" "CGI default region" "CGI location→region map" "3HCloud Keystone URL template ({code})" "3HCloud API username" "3HCloud API password" "3HCloud project" "3HCloud user domain" "3HCloud project domain" "3HCloud location→region map" "3HCloud public network" "3HCloud security group" "3HCloud disk type" "3HCloud flavor prices" "Virtua API key" "Virtua project UUID" "Virtua password field" "Virtua offer prices" "UpCloud API token" "UpCloud zones" "UpCloud password mode" "UpCloud plan prices")
+  local keys=(BOT_TOKEN ADMIN_IDS SUPPORT_USERNAME CARD_NUMBER CARD_OWNER MIN_TOPUP MIN_BALANCE_TO_BUY REF_PERCENT VIRT_URL VIRT_API_KEY VIRT_API_PASS VIRT_INSECURE_TLS VIRT_USER_PREFIX VIRT_USER_DOMAIN VIRT_USER_START VPS_HOSTNAME_TEMPLATE CGI_AUTH_URL CGI_APP_CRED_ID CGI_APP_CRED_SECRET CGI_SECURITY_GROUP CGI_REGION CGI_REGION_MAP H3C_AUTH_URL H3C_USERNAME H3C_PASSWORD H3C_PROJECT H3C_USER_DOMAIN H3C_PROJECT_DOMAIN H3C_REGION_MAP H3C_NETWORK H3C_SECURITY_GROUP H3C_VOLUME_TYPE H3C_PRICES VIRTUA_API_KEY VIRTUA_PROJECT VIRTUA_PASSWORD_FIELD VIRTUA_PRICES UPCLOUD_TOKEN UPCLOUD_ZONES UPCLOUD_PASSWORD_MODE UPCLOUD_PRICES XZ_API_KEY XZ_LOCATIONS XZ_PROJECT XZ_PRICES)
+  local labels=("Bot token" "Admin IDs" "Support username" "Card number" "Card owner" "Minimum top-up" "Minimum balance to buy" "Referral percent" "Virtualizor URL" "Virtualizor API key" "Virtualizor API pass" "Self-signed SSL (1/0)" "Panel user e-mail prefix" "Panel user e-mail domain" "First user number" "VPS hostname template" "CGI Keystone URL" "CGI credential ID" "CGI credential secret" "CGI security group" "CGI default region" "CGI location→region map" "3HCloud Keystone URL template ({code})" "3HCloud API username" "3HCloud API password" "3HCloud project" "3HCloud user domain" "3HCloud project domain" "3HCloud location→region map" "3HCloud public network" "3HCloud security group" "3HCloud disk type" "3HCloud flavor prices" "Virtua API key" "Virtua project UUID" "Virtua password field" "Virtua offer prices" "UpCloud API token" "UpCloud zones" "UpCloud password mode" "UpCloud plan prices" "X-Zone API key" "X-Zone locations" "X-Zone project" "X-Zone plan prices")
   while true; do
     banner; section "Bot settings"
     local i v
     for i in "${!keys[@]}"; do
       v="$(env_get "${keys[$i]}")"
       [[ "${keys[$i]}" == BOT_TOKEN ]] && v="${v%%:*}:••••••••"
-      [[ ( "${keys[$i]}" == VIRT_API_* || "${keys[$i]}" == CGI_APP_CRED_SECRET || "${keys[$i]}" == H3C_PASSWORD || "${keys[$i]}" == VIRTUA_API_KEY || "${keys[$i]}" == UPCLOUD_TOKEN ) && -n "$v" ]] && v="${v:0:4}••••••••"
+      [[ ( "${keys[$i]}" == VIRT_API_* || "${keys[$i]}" == CGI_APP_CRED_SECRET || "${keys[$i]}" == H3C_PASSWORD || "${keys[$i]}" == VIRTUA_API_KEY || "${keys[$i]}" == UPCLOUD_TOKEN || "${keys[$i]}" == XZ_API_KEY ) && -n "$v" ]] && v="${v:0:4}••••••••"
       printf "   ${CYN}%d${R}  %-24s ${D}%s${R}\n" "$((i + 1))" "${labels[$i]}" "$v"
     done
     printf "   ${CYN}e${R}  Edit .env.local in nano\n"
     printf "   ${CYN}v${R}  Test Virtualizor connection / list node & OS IDs\n"
+    printf "   ${CYN}x${R}  X-ZoneServers wizard (read account & limits, import catalog, live test)\n"
     printf "   ${CYN}p${R}  UpCloud wizard (read account, import catalog, live test)\n"
     printf "   ${CYN}u${R}  Virtua.Cloud wizard (read account, import catalog, live test)\n"
     printf "   ${CYN}h${R}  3HCloud wizard (read account, map locations, import catalog)\n"
@@ -1199,7 +1288,7 @@ settings_menu() {
       [0-9]|[1-9][0-9])
         (( c >= 1 && c <= ${#keys[@]} )) || continue
         local k="${keys[$((c - 1))]}" nv
-        if [[ "$k" == CGI_APP_CRED_SECRET || "$k" == H3C_PASSWORD || "$k" == VIRTUA_API_KEY || "$k" == UPCLOUD_TOKEN ]]; then prompt_secret nv "New value for ${labels[$((c - 1))]} (hidden)"; env_put "$k" "$nv"
+        if [[ "$k" == CGI_APP_CRED_SECRET || "$k" == H3C_PASSWORD || "$k" == VIRTUA_API_KEY || "$k" == UPCLOUD_TOKEN || "$k" == XZ_API_KEY ]]; then prompt_secret nv "New value for ${labels[$((c - 1))]} (hidden)"; env_put "$k" "$nv"
         else prompt nv "New value for ${labels[$((c - 1))]}" "" '.+' "Cannot be empty."; env_set "$k" "$nv"; fi
         systemctl restart "$SERVICE" && ok "Saved and restarted."
         [[ "$k" == BOT_TOKEN ]] && do_webhook
@@ -1211,6 +1300,7 @@ settings_menu() {
       h|H) do_h3c; pause ;;
       u|U) do_virtua; pause ;;
       p|P) do_upcloud; pause ;;
+      x|X) do_xzone; pause ;;
       s|S) DOMAIN="${DOMAIN}"; SSL_EMAIL=""; run_step "Issuing SSL certificate" step_ssl && do_webhook; pause ;;
     esac
   done
@@ -1303,6 +1393,7 @@ Usage: vpsbot [command]
   h3c            3HCloud wizard: read account → locations (Region/Zone), catalog import, live test
   virtua         Virtua.Cloud wizard: read account, catalog import, live test
   upcloud        UpCloud wizard: read account, zones, catalog import, live test
+  xzone          X-ZoneServers wizard: read account & limits, catalog import, live test
   backup         dump the database to ${BACKUP_DIR}
   uninstall      remove the bot
 EOF
@@ -1328,6 +1419,7 @@ case "${1:-menu}" in
   h3c)            do_h3c ;;
   virtua)         do_virtua ;;
   upcloud)        do_upcloud ;;
+  xzone)          do_xzone ;;
   backup)         do_backup ;;
   uninstall)      do_uninstall ;;
   -h|--help|help) usage ;;

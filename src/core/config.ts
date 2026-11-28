@@ -96,6 +96,21 @@ export const config = {
     buildTimeoutMs: num(process.env.UPCLOUD_BUILD_TIMEOUT_MS, 360000),
     pollMs: num(process.env.UPCLOUD_POLL_MS, 4000),
   },
+  // ── دیتاسنتر X-ZoneServers (بین‌الملل) — API ورژن 1 با کلید Bearer (fbk_…) ──
+  xzone: {
+    apiUrl: (process.env.XZ_API_URL || "https://my.x-zoneservers.com/api/v1").trim().replace(/\/+$/, ""),
+    apiKey: (process.env.XZ_API_KEY ?? "").trim(),
+    project: (process.env.XZ_PROJECT ?? "").trim(), // (اختیاری) شناسه/slug پروژه برای جدا کردن سرورهای ربات
+    /** لوکیشن‌هایی که فروخته می‌شوند (value ها، جدا با کاما)؛ خالی = همه‌ی لوکیشن‌های سفارش‌پذیر */
+    locations: (process.env.XZ_LOCATIONS ?? "").split(",").map((x) => x.trim()).filter(Boolean),
+    /** سقف سفارش در هر ۱۵ دقیقه (مستندات: ۳۰) — کمی کمتر برای حاشیه‌ی امن */
+    ordersPer15Min: num(process.env.XZ_ORDERS_PER_15MIN, 28),
+    /** حداقل درخواست باقی‌مانده در ساعت (سقف ۱۰۰۰ برای هر کلید)؛ کمتر از آن سفارش جدید پذیرفته نمی‌شود تا برای power/صورتحساب بماند */
+    rateReserve: num(process.env.XZ_RATE_RESERVE, 120),
+    timeoutMs: num(process.env.XZ_TIMEOUT_MS, 30000),
+    buildTimeoutMs: num(process.env.XZ_BUILD_TIMEOUT_MS, 720000),
+    pollMs: num(process.env.XZ_POLL_MS, 12000), // هر درخواست از سهمیه‌ی ساعتی کم می‌کند؛ پس polling کم‌تعداد
+  },
   // دامنه‌ی hostname سرورها: s<ID>.<vpsDomain>
   vpsDomain: (process.env.VPS_DOMAIN || hostOf(process.env.APP_URL) || "vps.local").toLowerCase(),
   // الگوی hostname: {n} شماره (مثلاً 1001) ، {id} شناسه سرویس ، {domain} دامنه بالا
