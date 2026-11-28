@@ -3,7 +3,7 @@ const num = (v: string | undefined, d: number) => {
   return v && Number.isFinite(n) ? n : d;
 };
 
-export const config = {
+const baseConfig = {
   botToken: process.env.BOT_TOKEN ?? "",
   webhookSecret: process.env.WEBHOOK_SECRET ?? "",
   cronSecret: process.env.CRON_SECRET ?? "",
@@ -117,6 +117,12 @@ export const config = {
   // مثال: tetacloud.s{n}.com  →  tetacloud.s1001.com
   vpsHostnameTemplate: (process.env.VPS_HOSTNAME_TEMPLATE || "s{n}.{domain}").trim(),
 };
+
+/**
+ * singleton سراسری: مسیرهای مختلف Next (وب‌هوک، کرون، اسکریپت‌ها) ممکن است ماژول را جداگانه بارگذاری کنند؛
+ * با globalThis همه یک شیء تنظیمات را می‌بینند تا تغییر کلیدها از پنل ادمین (src/lib/apiAdmin.ts) همه‌جا اعمال شود.
+ */
+export const config: typeof baseConfig = ((globalThis as { __botConfig?: unknown }).__botConfig ??= baseConfig) as typeof baseConfig;
 
 function hostOf(u?: string) {
   try {

@@ -27,13 +27,13 @@ async function render(ctx: BotContext, toast?: string) {
   const lines = await Promise.all(all.map(line));
   const kb = new InlineKeyboard();
   for (const p of all) {
-    kb.text(`🩺 تست ${p.title}`, `adm:dc:h:${p.id}`).text((await isEnabled(p.id)) ? `🔴 خاموش` : `🟢 روشن`, `adm:dc:t:${p.id}`).row();
+    kb.text(`🩺 ${p.title}`, `adm:dc:h:${p.id}`).text((await isEnabled(p.id)) ? `🔴 خاموش` : `🟢 روشن`, `adm:dc:t:${p.id}`).text("⚙️ API", `adm:api:${p.id}`).row();
   }
   kb.text("🔄 بروزرسانی", "adm:dc").row().text("🔙 پنل مدیریت", "admin");
   await show(
     ctx,
     `🌐 <b>دیتاسنترها</b>\n\n${lines.join("\n\n")}\n\n` +
-      `ℹ️ خاموش کردن فقط از منوی خرید حذف می‌کند؛ سرویس‌های موجود (مدیریت، صورتحساب، حذف) بدون تغییر کار می‌کنند.`,
+      `ℹ️ خاموش کردن فقط از منوی خرید حذف می‌کند؛ سرویس‌های موجود (مدیریت، صورتحساب، حذف) بدون تغییر کار می‌کنند.\n⚙️ API: دیدن/ویرایش/جایگزینی کلیدها، تست و بروزرسانی کاتالوگ.`,
     kb,
     toast,
   );

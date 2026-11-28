@@ -15,6 +15,7 @@ import { registerAdminCatalog } from "./handlers/adminCatalog";
 import { registerAdminPanel } from "./handlers/adminPanel";
 import { registerAdminGroup } from "./handlers/adminGroup";
 import { registerAdminDatacenters } from "./handlers/adminDatacenters";
+import { registerAdminApi } from "./handlers/adminApi";
 import { registerAdminBandwidth } from "./handlers/adminBandwidth";
 import { registerUserReport } from "./handlers/userReport";
 
@@ -40,6 +41,7 @@ function createBot(): Bot<BotContext> {
 
   registerStart(bot);
   registerPremiumEmoji(bot); // شناسه‌ی ایموجی پرمیوم (/setemoji /emoji)
+  registerAdminApi(bot); // مدیریت API دیتاسنترها (ورودی متنی کلیدها؛ باید قبل از هندلرهای عمومی message:text باشد)
   registerAdmin(bot);
   registerAdminVirt(bot); // قبل از registerAdminPanel (فالبک adm:*)
   registerAdminCatalog(bot); // پلن/لوکیشن/OS/تنظیمات از داخل پنل ادمین
