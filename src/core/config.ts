@@ -40,6 +40,7 @@ const baseConfig = {
   },
   // ── دیتاسنتر CGI (بین‌الملل) — API هنوز متصل نشده؛ مقادیر بعداً تکمیل می‌شود ──
   cgi: {
+    defaultMbps: num(process.env.CGI_DEFAULT_MBPS, 1000), // سرعت پورت همه‌ی سرورها در جریان خرید (قیمت از همین ردیف bandwidth_prices)
     authUrl: (process.env.CGI_AUTH_URL ?? "").trim().replace(/\/+$/, ""), // …/identity/v3
     credId: (process.env.CGI_APP_CRED_ID ?? "").trim(),
     credSecret: process.env.CGI_APP_CRED_SECRET ?? "",

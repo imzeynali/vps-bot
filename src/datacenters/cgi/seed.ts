@@ -1,12 +1,14 @@
 import { config, query, queryOne } from "@/core";
 import { call } from "./http";
+import { COUNTRIES, EXCLUDE_RE, LEGACY_CODES, buildTitles, ccOfCode, familyOfImage, osKeyOf, prettyImage, splitMapValue } from "./geo";
 
 /**
  * کاتالوگ CGI را از خود API می‌خواند و در جدول‌های ربات می‌ریزد (idempotent؛ چندبار اجرا امن است).
  * پلن‌ها و OSها با «نام» ذخیره می‌شوند (hostvds-1، Ubuntu-24.04-amd64) تا در هر ریجن به شناسه‌ی همان ریجن وصل شوند.
  *  - پلن‌ها: همه‌ی فلورها ساخته می‌شوند؛ فقط hostvds-1/2/4 فعال و قیمت‌دار می‌شوند (و فقط اگر هنوز قیمت ندارند)
- *  - سیستم‌عامل‌ها: فقط Ubuntu 20/22/24 (بقیه غیرفعال)
- *  - لوکیشن‌ها: پاریس، هلند، لاتویا، فنلاند — با نگاشت CGI_REGION_MAP (مثلاً paris=eu-west3,nl=eu-west1,lv=eu-north1b,fi=eu-north3)
+ *  - سیستم‌عامل‌ها: Ubuntu 20/22/24 با کلیدهای قدیمی + همه‌ی ایمیج‌های عمومیِ Debian/AlmaLinux/Rocky/CentOS/Fedora/سایر (ویندوز و ایمیج‌های آماده‌ی پنل رد می‌شوند)
+ *  - لوکیشن‌ها: هر کد در CGI_REGION_MAP یک لوکیشن است، مثل  fi=eu-north3,lv=eu-north1,lv2=eu-north1b,us=us-east:Dallas
+ *    (کد = کشور + شماره‌ی اختیاری؛ ریجن[:شهر]). کدهای قدیمی paris/nl/lv/fi همیشه وجود دارند (بدون نگاشت = غیرفعال).
  */
 interface Flavor { id: string; name: string; vcpus: number; ram: number; disk: number }
 interface Image { id: string; name: string; status: string }
@@ -20,19 +22,16 @@ const OS_RULES: Array<{ image: string; key: string; name: string }> = [
   { image: "Ubuntu-24.04-amd64", key: "cg_ubuntu_2404", name: "UBUNTU 24" },
 ];
 
-export const CGI_LOCATIONS: Array<{ code: string; key: string; title: string }> = [
-  { code: "paris", key: "cgi_paris", title: "🇫🇷 پاریس" },
-  { code: "nl", key: "cgi_nl", title: "🇳🇱 هلند" },
-  { code: "lv", key: "cgi_lv", title: "🇱🇻 لاتویا" },
-  { code: "fi", key: "cgi_fi", title: "🇫🇮 فنلاند" },
-];
+/** لوکیشن‌های قدیمی که همیشه ساخته می‌شوند (بدون نگاشت غیرفعال می‌مانند) */
+export const CGI_LOCATIONS = LEGACY_CODES.map((code) => ({ code, key: `cgi_${code}` }));
 
 /** "paris=eu-west3,nl=eu-west1" ← { paris: "eu-west3", nl: "eu-west1" } */
 export function parseRegionMap(s: string | undefined): Record<string, string> {
   const out: Record<string, string> = {};
   for (const part of (s ?? "").split(",")) {
     const [k, v] = part.split("=").map((x) => x.trim());
-    if (k && v && /^[\w-]+$/.test(v)) out[k.toLowerCase()] = v;
+    // ریجن[:شهر] — شهر اختیاری و فقط برای عنوان لوکیشن است
+    if (k && v && /^[\w-]+(:[A-Za-z][A-Za-z .-]{0,30})?$/.test(v) && ccOfCode(k.toLowerCase())) out[k.toLowerCase()] = v;
   }
   return out;
 }
@@ -75,34 +74,45 @@ export async function seedCatalog(regionMap: Record<string, string> = parseRegio
 
   // ── سیستم‌عامل‌ها ──
   const imgs = (await call<{ images: Image[] }>("image", "GET", "/v2/images", { query: { limit: "200" } })).json.images ?? [];
+  const pub = imgs.filter((i) => i.status === "active" && ((i as { visibility?: string }).visibility ?? "public") === "public");
   let upserted = 0;
-  for (const rule of OS_RULES) {
-    if (!imgs.some((i) => i.status === "active" && i.name === rule.image)) continue;
+  const keep: string[] = [];
+  const put = async (key: string, name: string, image: string) => {
     await query(
       `INSERT INTO os_templates (key, name, osid, active, datacenter, dc_ref) VALUES ($1,$2,0,TRUE,'cgi',$3)
        ON CONFLICT (key) DO UPDATE SET dc_ref=EXCLUDED.dc_ref, name=EXCLUDED.name, active=TRUE`,
-      [rule.key, rule.name, rule.image],
+      [key, name, image],
     );
+    keep.push(key);
     upserted++;
+  };
+  for (const rule of OS_RULES) if (pub.some((i) => i.name === rule.image)) await put(rule.key, rule.name, rule.image);
+  const legacyImages = new Set(OS_RULES.map((r) => r.image));
+  for (const img of pub) {
+    if (legacyImages.has(img.name) || EXCLUDE_RE.test(img.name) || !familyOfImage(img.name)) continue;
+    await put(osKeyOf(img.name), prettyImage(img.name), img.name);
   }
-  const disabled = (await query("UPDATE os_templates SET active=FALSE WHERE datacenter='cgi' AND key <> ALL($1) AND active RETURNING key", [OS_RULES.map((r) => r.key)])).length;
+  const disabled = (await query("UPDATE os_templates SET active=FALSE WHERE datacenter='cgi' AND key <> ALL($1) AND active RETURNING key", [keep])).length;
 
-  // ── لوکیشن‌ها ──
+  // ── لوکیشن‌ها: کدهای قدیمی + هر کد نگاشت‌شده (کشور شناخته‌شده) ──
+  const codes = [...new Set<string>([...LEGACY_CODES, ...Object.keys(regionMap).filter((c) => ccOfCode(c))])];
+  const titles = buildTitles(codes.map((code) => ({ code, city: regionMap[code] ? splitMapValue(regionMap[code]!).city : undefined })));
   const active: string[] = [];
   const inactive: string[] = [];
-  for (const l of CGI_LOCATIONS) {
-    const region = regionMap[l.code] ?? null;
+  for (const code of codes) {
+    const key = `cgi_${code}`;
+    const region = regionMap[code] ? splitMapValue(regionMap[code]!).region : null;
     await query(
       `INSERT INTO locations (key, title, serid, active, datacenter, dc_ref) VALUES ($1,$2,0,$3,'cgi',$4)
        ON CONFLICT (key) DO UPDATE SET title=EXCLUDED.title,
          dc_ref=COALESCE($4, locations.dc_ref),
          active=CASE WHEN COALESCE($4, locations.dc_ref) IS NULL THEN FALSE ELSE locations.active OR $3 END`,
-      [l.key, l.title, !!region, region],
+      [key, titles[code], !!region, region],
     );
-    const r = await queryOne<{ active: boolean; dc_ref: string | null }>("SELECT active, dc_ref FROM locations WHERE key=$1", [l.key]);
-    (r?.active && r.dc_ref ? active : inactive).push(`${l.title}${r?.dc_ref ? ` (${r.dc_ref})` : ""}`);
+    const r = await queryOne<{ active: boolean; dc_ref: string | null }>("SELECT active, dc_ref FROM locations WHERE key=$1", [key]);
+    (r?.active && r.dc_ref ? active : inactive).push(`${titles[code]}${r?.dc_ref ? ` (${r.dc_ref})` : ""}`);
   }
   await query("UPDATE locations SET active=FALSE WHERE datacenter='cgi' AND key='cgi1'"); // لوکیشن عمومی نسخه‌ی قبل
-  void config;
+  void config; void COUNTRIES;
   return { plans: { created, activated, renamed }, os: { upserted, disabled }, locations: { active, inactive } };
 }

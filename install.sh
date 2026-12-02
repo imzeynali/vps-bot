@@ -14,7 +14,7 @@ set -uo pipefail
 cd /tmp 2>/dev/null || true
 
 # ───────────────────────────── Settings ─────────────────────────────
-INSTALLER_VERSION="1.5.0"
+INSTALLER_VERSION="1.6.0"
 DEFAULT_REPO="YOUR_GITHUB_USERNAME/vps-bot-next"   # ← replace with your own repo
 APP_USER="vpsbot"
 INSTALL_ROOT="/opt/vps-bot"
@@ -377,28 +377,26 @@ cgi_setup() {
   echo
   info "Country comes from an IP lookup and is only a guess — verify before you accept."
 
-  local code region cand def ans map="" first="" used=" "
-  for code in "${CGI_LOCS[@]}"; do
-    cand="$(awk -F'\t' -v c="$code" '$1==c{print $2}' "$tmp/suggest.tsv")"
-    def="${cand%%,*}"; [[ -n "$def" ]] || def="-"
-    # a region can serve one menu location only: prefer an unused candidate
-    local c; for c in ${cand//,/ }; do [[ "$used" == *" $c "* ]] || { def="$c"; break; }; done
-    while true; do
-      printf "  ${D}%s candidates: %s${R}\n" "$(cgi_title "$code")" "${cand:-none found}"
-      prompt region "Region for $(cgi_title "$code")  ('-' hides this location)" "$def" '^(-|[A-Za-z0-9_-]+)$' "Region code like eu-west2, or - to hide."
-      if [[ "$region" == "-" ]]; then break; fi
-      if ! awk -F'\t' -v r="$region" '$1==r{f=1} END{exit !f}' "$tmp/regions.tsv"; then warn "'$region' is not one of the readable regions above."; continue; fi
-      if [[ "$used" == *" $region "* ]]; then warn "'$region' is already used by another location."; continue; fi
-      if awk -F'\t' -v r="$region" '$1==r && $4!=1{f=1} END{exit !f}' "$tmp/regions.tsv"; then
-        warn "'$region' does not have all of hostvds-1/2/4."; confirm "Use it anyway?" n || continue
-      fi
-      break
+  local auto map first
+  auto="$(cat "$tmp/auto.tsv" 2>/dev/null | tr -d '\n')"
+  info "Proposed locations (one per region; several regions of one country become lv, lv2, …):"
+  info "  ${B}${auto:-none detected}${R}"
+  info "Format: <country><n>=<region>[:<City>] separated by commas. Press Enter to accept, edit it, or type '-' to hide everything."
+  while true; do
+    prompt map "CGI_REGION_MAP" "${auto:--}" '^(-|[a-z]{2,5}[0-9]*=[A-Za-z0-9_-]+(:[A-Za-z][A-Za-z .-]{0,30})?(,[a-z]{2,5}[0-9]*=[A-Za-z0-9_-]+(:[A-Za-z][A-Za-z .-]{0,30})?)*)$' "Like fi=eu-north3,lv=eu-north1,lv2=eu-north1b,fr=eu-west2"
+    [[ "$map" == "-" ]] && { map=""; break; }
+    # every region must be one of the readable regions above
+    local bad="" pair reg
+    for pair in ${map//,/ }; do
+      reg="${pair#*=}"; reg="${reg%%:*}"
+      awk -F'\t' -v r="$reg" '$1==r{f=1} END{exit !f}' "$tmp/regions.tsv" || bad+="$reg "
     done
-    [[ "$region" == "-" ]] && continue
-    used+="$region "; map+="${map:+,}${code}=${region}"; [[ -n "$first" ]] || first="$region"
+    [[ -z "$bad" ]] && break
+    warn "Unknown region(s): ${bad}— use the codes listed above."
   done
   rm -rf "$tmp"
   [[ -n "$map" ]] || { warn "No location mapped — the CGI buy menu will stay empty. Run ${B}vpsbot cgi${R} again later."; return 1; }
+  first="${map%%,*}"; first="${first#*=}"; first="${first%%:*}"
   env_put CGI_REGION_MAP "$map"; env_put CGI_REGION "$first"
   chown "$APP_USER":"$APP_USER" "$ENV_FILE"; chmod 600 "$ENV_FILE"
   ok "Saved  CGI_REGION_MAP=${map}"

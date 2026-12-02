@@ -8,11 +8,13 @@ export {};
  *   npm run cgi:regions -- --out /tmp/x      ← (برای اینستالر) دو فایل می‌نویسد:
  *        /tmp/x/regions.tsv   region ⇥ شبکه ⇥ فلور ⇥ پلن‌های hostvds-1/2/4 (1/0) ⇥ سهمیه‌ی استفاده‌شده ⇥ سقف ⇥ کشور ⇥ شهر
  *        /tmp/x/suggest.tsv   کد لوکیشن ⇥ ریجن‌های هم‌کشور (به ترتیب پیشنهاد، با کاما)
+ *        /tmp/x/auto.tsv      یک خط: CGI_REGION_MAP پیشنهادیِ همه‌ی ریجن‌های شناخته‌شده (lv=…,lv2=…,fr=…)
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** کشورِ هر لوکیشن منو (کدها با CGI_LOCATIONS در src/datacenters/cgi/seed.ts یکی است) */
+import { COUNTRY_BY_NAME } from "../src/datacenters/cgi/geo";
+/** کشورِ هر لوکیشن منو (کدهای قدیمی؛ نگاشت کامل در auto.tsv ساخته می‌شود) */
 const COUNTRY_OF: Record<string, string> = { paris: "France", nl: "Netherlands", lv: "Latvia", fi: "Finland" };
 const NEED_PLANS = ["hostvds-1", "hostvds-2", "hostvds-4"];
 
@@ -83,6 +85,21 @@ async function main() {
   if (outDir) {
     mkdirSync(outDir, { recursive: true });
     writeFileSync(join(outDir, "regions.tsv"), ok.map((r) => [r.region, r.nets, r.flavors, r.plansOk ? 1 : 0, r.used, r.max, r.country, r.city].join("\t")).join("\n") + "\n");
+    // نگاشت خودکار: هر ریجنِ دارای هر سه پلن و کشور شناخته‌شده یک لوکیشن؛ چند ریجن هم‌کشور ← lv, lv2, … (و برای کشورهای چندشهری شهر از ip-api)
+    const byCc = new Map<string, Row[]>();
+    for (const r of ok.filter((x) => x.plansOk)) {
+      const cc = COUNTRY_BY_NAME[r.country.toLowerCase().replace(/^the\s+/, "")];
+      if (cc) byCc.set(cc, [...(byCc.get(cc) ?? []), r]);
+    }
+    const parts: string[] = [];
+    for (const [cc, list] of byCc) {
+      list.sort((a, b) => a.region.localeCompare(b.region, "en", { numeric: true }));
+      list.forEach((r, i) => {
+        const city = /^[A-Za-z][A-Za-z .-]{0,30}$/.test(r.city) && cc === "us" ? `:${r.city.replace(/\s+$/, "")}` : "";
+        parts.push(`${cc}${i === 0 ? "" : i + 1}=${r.region}${city}`);
+      });
+    }
+    writeFileSync(join(outDir, "auto.tsv"), parts.join(",") + "\n");
     writeFileSync(join(outDir, "suggest.tsv"), Object.entries(suggest).map(([k, v]) => `${k}\t${v.join(",")}`).join("\n") + "\n");
   } else {
     const ex = Object.entries(suggest).filter(([, v]) => v[0]).map(([k, v]) => `${k}=${v[0]}`).join(",");

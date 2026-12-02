@@ -53,6 +53,7 @@ function monthlyText(s: ServiceRow) {
 function serviceText(s: ServiceRow) {
   return (
     `🖥 <b>سرور #${s.id}</b> — ${esc(s.plan_name)}\n` +
+    (s.dc_meta?.label ? `🏷 نام: <code>${esc(s.dc_meta.label)}</code>\n` : "") +
     `وضعیت: ${s.power === "on" ? "🟢 روشن" : "🔴 خاموش"}\n\n` +
     `🌍 لوکیشن: ${esc(s.location)}\n` +
     `💿 سیستم‌عامل: ${esc(s.os)}\n` +

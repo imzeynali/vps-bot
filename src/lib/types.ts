@@ -19,6 +19,7 @@ export interface ServiceRow {
   plan_id: number;
   location: string | null;
   datacenter?: string;
+  dc_meta?: { label?: string } | null; // نام دلخواه کاربر (CGI) و سایر ابرداده‌ها
   os: string | null;
   ip: string | null;
   login_user: string | null;

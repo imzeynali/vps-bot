@@ -36,8 +36,9 @@
     "test:xzone": "tsx test/xzone-http.ts",
     "test:apiadmin": "tsx test/api-admin.ts",
     "test:buttons": "tsx test/premium-buttons.ts",
+    "test:rich": "tsx test/rich.ts",
     "test:cgi": "tsx --env-file=.env.local test/cgi.ts",
-    "test": "npm run test:virt && npm run test:admin && npm run test:dc && npm run test:cgi && npm run test:cgimenu && npm run test:h3chttp && npm run test:virtua && npm run test:upcloud && npm run test:xzone && npm run test:apiadmin && npm run test:buttons"
+    "test": "npm run test:virt && npm run test:admin && npm run test:dc && npm run test:cgi && npm run test:cgimenu && npm run test:h3chttp && npm run test:virtua && npm run test:upcloud && npm run test:xzone && npm run test:apiadmin && npm run test:buttons && npm run test:rich"
   },
   "dependencies": {
     "grammy": "^1.30.0",

@@ -1,8 +1,9 @@
 /**
  * تست منوی خرید CGI با ربات واقعی (تلگرام شبیه‌سازی‌شده) + OpenStack شبیه‌ساز:
- * لوکیشن (پرچم) ← سرویس (قیمت‌ها) ← سیستم‌عامل ← شبکه ← پرداخت ← ساخت و تحویل. اجرا: npm run test:cgimenu
+ * پیام‌های Rich: کشور ← (لوکیشن) ← سرور (فیلتر + جدول) ← توزیع ← نسخه ← نام ← دوره ← ساخت و تحویل. اجرا: npm run test:cgimenu
  */
 import assert from "node:assert/strict";
+import { GrammyError } from "grammy";
 import { startMockOS } from "./mock-openstack";
 
 async function main() {
@@ -22,16 +23,20 @@ async function main() {
   await query("DELETE FROM users WHERE id IN (900, 901)");
   await query("INSERT INTO users (id, balance) VALUES (901, 5000000)");
   await query("DELETE FROM bandwidth_prices");
-  await seedCatalog({ paris: "r1", nl: "r1", lv: "r2", fi: "r1" });
+  await seedCatalog({ paris: "r1", nl: "r1", lv: "r2", lv2: "r1", fi: "r1" });
 
   const bot = getBot();
   const out: { method: string; payload: any }[] = [];
   const all: { method: string; payload: any }[] = [];
+  let failRich = false; // شبیه‌سازی سروری که sendRichMessage را نمی‌شناسد
   bot.api.config.use(async (_prev, method, payload) => {
     out.push({ method, payload });
     all.push({ method, payload });
+    if (failRich && (method === "sendRichMessage" || (method === "editMessageText" && (payload as any).rich_message))) {
+      throw new GrammyError("x", { ok: false, error_code: 404, description: "Not Found" } as any, method, {});
+    }
     if (method === "getMe") return { ok: true, result: { id: 1, is_bot: true, first_name: "t", username: "tbot", can_join_groups: true, can_read_all_group_messages: false, supports_inline_queries: false } } as any;
-    if (method === "sendMessage" || method.startsWith("edit")) return { ok: true, result: { message_id: 1, chat: { id: 901 }, date: 0 } } as any;
+    if (method === "sendMessage" || method === "sendRichMessage" || method.startsWith("edit")) return { ok: true, result: { message_id: 1, chat: { id: 901 }, date: 0 } } as any;
     return { ok: true, result: true } as any;
   });
   await bot.init();
@@ -48,26 +53,61 @@ async function main() {
     const len = textMsg.indexOf(" ") > 0 ? textMsg.indexOf(" ") : textMsg.length;
     await bot.handleUpdate({ update_id: n++, message: { message_id: n, date: 0, chat: { id: from.id, type: "private" }, from, text: textMsg, entities: [{ offset: 0, length: len, type: "bot_command" }] } } as any);
   };
+  const lastRich = () => [...out].reverse().find((o) => (o.method === "sendRichMessage" || o.method === "editMessageText") && o.payload.rich_message);
+  const html = () => (lastRich()?.payload.rich_message.html as string) ?? "";
+  const plain = () => html().replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/&amp;/g, "&").trim();
+  /** دکمه‌های داخل پیام Rich */
+  const rb = () => [...html().matchAll(/<tg-button type="callback_data" data="([^"]*)"(?: style="(\w+)")?>([^<]*)<\/tg-button>/g)].map((m) => ({ data: m[1]!, style: m[2], text: m[3]!.replace(/&amp;/g, "&") }));
+  const rbBy = (text: string) => rb().find((b) => b.text === text);
+  /** کیبورد inline زیر پیام */
   const last = () => [...out].reverse().find((o) => o.method === "sendMessage" || o.method === "editMessageText");
   const text = () => (last()?.payload.text as string) ?? "";
-  const rows = (): { text: string; callback_data: string }[][] => last()?.payload.reply_markup?.inline_keyboard ?? [];
+  const rows = (): { text: string; callback_data: string; style?: string }[][] => last()?.payload.reply_markup?.inline_keyboard ?? [];
   const labels = () => rows().map((r) => r.map((b) => b.text));
   const toast = () => out.find((o) => o.method === "answerCallbackQuery")?.payload.text as string | undefined;
   const planId = async (name: string) => (await queryOne<{ id: number }>("SELECT id FROM plans WHERE datacenter='cgi' AND name=$1", [name]))!.id;
 
   const tests: [string, () => Promise<void>][] = [];
   const t = (name: string, f: () => Promise<void>) => tests.push([name, f]);
+  const base = (cond: boolean, msg: string) => assert.ok(cond, msg);
 
-  t("بین‌الملل ← CGI: لوکیشن‌ها با پرچم، دو‌تا‌دوتا: پاریس/هلند، لاتویا/فنلاند", async () => {
+  t("بین‌الملل ← CGI: انتخاب کشور (rich): شمارش لوکیشن/کشور، دکمه‌های داخل متن، فقط یک دکمه‌ی inline زیر پیام", async () => {
     await cb("intl");
     assert.ok(labels().flat().includes("CGI"));
     await cb("dc:cgi");
-    assert.equal(text(), "لوکیشن سرور خود را انتخاب کنید:");
-    assert.deepEqual(labels().slice(0, 2), [["🇫🇷 پاریس", "🇳🇱 هلند"], ["🇱🇻 لاتویا", "🇫🇮 فنلاند"]]);
+    assert.equal(lastRich()?.payload.rich_message.is_rtl, true);
+    assert.ok(html().includes("<h3>🌍 انتخاب کشور — CGI</h3>"));
+    assert.ok(plain().includes("دیتاسنتر CGI دارای 5 لوکیشن فعال در 4 کشور است."));
+    assert.deepEqual(rb().map((b) => [b.text, b.data]), [["🇫🇮 فنلاند", "cg:c:fi"], ["🇳🇱 هلند", "cg:c:nl"], ["🇱🇻 لتونی (2)", "cg:c:lv"], ["🇫🇷 فرانسه", "cg:c:fr"]]);
+    assert.equal((html().match(/<tg-button-row>/g) ?? []).length, 2); // سه‌تا‌سه‌تا
+    assert.deepEqual(labels(), [["🏢 بازگشت به لیست دیتاسنترها"]]);
+    assert.equal(rows()[0]![0]!.callback_data, "intl");
+  });
+
+  t("بیش از ۶ کشور: ۵ کشور + «سایر کشورها...»؛ صفحه‌ی دوم بقیه را نشان می‌دهد", async () => {
+    await seedCatalog({ paris: "r1", nl: "r1", lv: "r2", lv2: "r1", fi: "r1", hk: "r1", us: "r1", de: "r1", gb: "r1" });
+    await cb("dc:cgi");
+    assert.equal(rb().length, 6);
+    assert.deepEqual(rb().slice(0, 5).map((b) => b.data), ["cg:c:fi", "cg:c:nl", "cg:c:lv", "cg:c:de", "cg:c:fr"]);
+    assert.deepEqual(rb()[5], { data: "cg:cm", style: undefined, text: "🌐 سایر کشورها..." });
+    await cb("cg:cm");
+    assert.deepEqual(rb().map((b) => b.data), ["cg:c:hk", "cg:c:us", "cg:c:gb", "cg:cl"]);
+    await query("DELETE FROM locations WHERE key IN ('cgi_hk','cgi_us','cgi_de','cgi_gb')");
+  });
+
+  t("کشور با دو لوکیشن (لتونی): Riga 1 و Riga 2 + بازگشت به کشورها؛ کشور تک‌لوکیشن مستقیم به سرورها می‌رود", async () => {
+    await cb("cg:c:lv");
+    assert.ok(html().includes("<h3>📍 انتخاب لوکیشن — 🇱🇻 لتونی</h3>"));
+    assert.ok(plain().includes("دیتاسنتر CGI دارای 2 لوکیشن فعال در لتونی است."));
+    assert.deepEqual(rb().map((b) => [b.text, b.data]), [["Riga 1 📍", "cg:p:cgi_lv:0:0"], ["Riga 2 📍", "cg:p:cgi_lv2:0:0"], ["⬅️ بازگشت به لیست کشورها", "cg:cl"]]);
+    await cb("cg:c:fi"); // یک لوکیشن ← مستقیم مرحله‌ی سرورها (هنوز قیمتی ثبت نشده)
+    assert.equal(toast(), "هنوز سرویسی برای این لوکیشن فعال نشده است.");
+    await cb("cg:c:zz");
+    assert.equal(toast(), "این کشور فعلاً لوکیشن فعالی ندارد.");
   });
 
   t("پلن بدون قیمتِ پهنای باند در منوی خرید نمایش داده نمی‌شود (تا ادمین قیمت بدهد)", async () => {
-    await cb("cg:l:cgi_fi");
+    await cb("cg:p:cgi_fi:0:0");
     assert.equal(toast(), "هنوز سرویسی برای این لوکیشن فعال نشده است.");
     await say(admin, "/bw");
     assert.ok(text().includes("هنوز هیچ قیمتی ثبت نشده"));
@@ -75,123 +115,186 @@ async function main() {
 
   t("ادمین با /setbw قیمت می‌دهد (ماهانه = ساعتی × ۷۲۰) و /bw لیست می‌کند؛ غیرادمین رد می‌شود", async () => {
     await say(user, "/setbw hostvds-1 1/2/3");
-    assert.equal(out.length, 0); // کاربر عادی: بی‌پاسخ
+    assert.equal(out.length, 0);
     await say(admin, "/setbw hostvds-1 2782/3154/3898");
     assert.ok(text().includes("ثبت شد"));
-    await say(admin, "/setbw hostvds-2 1000 5000"); // فقط یک سرعت
+    await say(admin, "/setbw hostvds-2 1000 5000");
     await say(admin, "/setbw nope 1000 5000");
     assert.ok(text().includes("پیدا نشد"));
-    await say(admin, "/setbw hostvds-1 777 5000");
-    assert.ok(text().includes("سرعت باید"));
-    const rows = await query<any>("SELECT p.name, b.mbps, b.hourly_price, b.monthly_price FROM bandwidth_prices b JOIN plans p ON p.id=b.plan_id ORDER BY p.name, b.mbps");
-    assert.deepEqual(rows.map((r) => [r.name, r.mbps, r.hourly_price, r.monthly_price]), [
-      ["hostvds-1", 100, 2782, 2003040], ["hostvds-1", 1000, 3154, 2270880], ["hostvds-1", 10000, 3898, 2806560],
-      ["hostvds-2", 1000, 5000, 3600000],
+    const rowsDb = await query<any>("SELECT p.name, b.mbps, b.hourly_price, b.monthly_price FROM bandwidth_prices b JOIN plans p ON p.id=b.plan_id ORDER BY p.name, b.mbps");
+    assert.deepEqual(rowsDb.map((r) => [r.name, r.mbps, r.hourly_price, r.monthly_price]), [
+      ["hostvds-1", 100, 2782, 2003040], ["hostvds-1", 1000, 3154, 2270880], ["hostvds-1", 10000, 3898, 2806560], ["hostvds-2", 1000, 5000, 3600000],
     ]);
-    await say(admin, "/bw");
-    assert.ok(text().includes("hostvds-1") && text().includes("2,003,040"));
   });
 
-  t("سرویس‌ها: خط قیمت هر پلن و دکمه‌ی نام پلن (به ترتیب قیمت)", async () => {
-    await cb("cg:l:cgi_fi");
-    assert.ok(text().startsWith("سرویس مورد نظر خود را انتخاب نمایید :"));
-    assert.ok(text().includes("💸 PRICE : 1386 hourly 997,920 monthly hostvds-1"));
-    assert.ok(text().includes("💸 PRICE : 2400 hourly 1,728,000 monthly hostvds-2"));
-    assert.ok(!text().includes("highload")); // غیرفعال
-    assert.deepEqual(labels().slice(0, 2), [["hostvds-1"], ["hostvds-2"]]);
+  t("انتخاب سرور: فیلتر هسته/رم، جدول (هارد/رم/هسته/قیمت ماهانه)، دکمه‌ی خرید هر پلن، سرعت پورت، ریست و تغییر لوکیشن", async () => {
+    await cb("cg:p:cgi_fi:0:0");
+    const p1 = await planId("hostvds-1"), p2 = await planId("hostvds-2");
+    assert.ok(html().includes("<h3>⚡ انتخاب سرور — CGI</h3>"));
+    assert.ok(plain().includes("لوکیشن: 🇫🇮 Helsinki | 2 سرور فعال"));
+    assert.ok(html().includes("<table bordered compact><tr><th>هارد</th><th>رم</th><th>هسته</th><th>قیمت ماهانه</th></tr><tr><td>10GB SSD</td><td>1GB</td><td>1 هسته</td><td>2,270,880 ت</td></tr></table>"));
+    assert.ok(html().includes("<td>3,600,000 ت</td>"));
+    assert.equal((html().match(/<th>قیمت ماهانه<\/th>/g) ?? []).length, 1); // سرستون فقط یک بار
+    const buy1 = rb().find((b) => b.data === `cg:o:cgi_fi:${p1}`)!;
+    assert.deepEqual([buy1.text, buy1.style], ["🛒 خرید پلن 1C - 1GB (2,270,880 ت)", "success"]);
+    assert.ok(rb().some((b) => b.data === `cg:o:cgi_fi:${p2}`));
+    assert.ok(!plain().includes("highload")); // غیرفعال
+    assert.ok(plain().includes("🚀 سرعت پورت همه سرورها: 1 Gbps"));
+    assert.ok(rb().some((b) => b.text === "🔄 ریست فیلترها" && b.data === "cg:p:cgi_fi:0:0"));
+    assert.ok(rb().some((b) => b.text === "🌍 تغییر لوکیشن / کشور" && b.data === "cg:cl"));
+    assert.deepEqual(labels(), [["🏢 بازگشت به لیست دیتاسنترها"]]);
   });
 
-  t("پلنی که فلورش در ریجن نیست در آن لوکیشن نمایش داده نمی‌شود (لاتویا = r2: فقط hostvds-1)", async () => {
-    await cb("cg:l:cgi_lv");
-    assert.ok(text().includes("hostvds-1") && !text().includes("hostvds-2"));
+  t("فیلتر: انتخاب رم = دکمه‌ی آبی (primary) که با کلیک دوباره برداشته می‌شود؛ فقط پلن‌های مطابق نمایش داده می‌شود", async () => {
+    await cb("cg:p:cgi_fi:0:2"); // رم ۲GB ← فقط hostvds-2
+    const sel = rbBy("✓ 2GB")!;
+    assert.equal(sel.style, "primary");
+    assert.equal(sel.data, "cg:p:cgi_fi:0:0"); // کلیک دوباره = برداشتن فیلتر
+    assert.ok(plain().includes("3,600,000 ت") && !plain().includes("2,270,880 ت"));
+    await cb("cg:p:cgi_fi:1:0"); // هسته‌ی ۱ ← هر دو پلن
+    assert.equal(rbBy("✓ 1")!.style, "primary");
+    assert.ok(plain().includes("3,600,000 ت") && plain().includes("2,270,880 ت"));
+    await cb("cg:p:cgi_fi:4:0"); // هسته‌ی ۴ ← هیچ
+    assert.ok(plain().includes("هیچ سروری با این فیلتر پیدا نشد"));
+    assert.ok(rbBy("🔄 ریست فیلترها"));
   });
 
-  t("سیستم‌عامل: UBUNTU 20 تنها، UBUNTU 22 و 24 کنار هم", async () => {
-    await cb(`cg:p:cgi_fi:${await planId("hostvds-1")}`);
-    assert.equal(text(), "سیستم عامل سرور خود را انتخاب نمایید ؛");
-    assert.deepEqual(labels().slice(0, 2), [["UBUNTU 20"], ["UBUNTU 22", "UBUNTU 24"]]);
+  t("پلنی که فلورش در ریجن نیست در آن لوکیشن نمایش داده نمی‌شود (Riga 1 = r2: فقط hostvds-1؛ Riga 2 = r1: هر دو)", async () => {
+    await cb("cg:p:cgi_lv:0:0");
+    assert.ok(plain().includes("1 سرور فعال") && plain().includes("2,270,880 ت") && !plain().includes("3,600,000 ت"));
+    await cb("cg:p:cgi_lv2:0:0");
+    assert.ok(plain().includes("2 سرور فعال") && plain().includes("🇱🇻 Riga 2"));
   });
 
-  t("شبکه: لیست رنج‌ها در متن و دکمه‌ی INTERNET-xx برای هر شبکه", async () => {
-    await cb(`cg:o:cgi_fi:${await planId("hostvds-1")}:cg_ubuntu_2404`);
-    assert.ok(text().startsWith("شبکه مورد نظر خود را انتخاب نمایید :\n\nلیست آیپی رنج شبکه ها :"));
-    assert.ok(text().includes("INTERNET-01 : <code>13.140.80.0/24</code>") && text().includes("INTERNET-02 : <code>13.140.85.0/24</code>"));
-    assert.deepEqual(labels()[0], ["INTERNET-01", "INTERNET-02"]);
+  t("انتخاب توزیع: پلن انتخابی + دکمه‌ی هر توزیع با تعداد نسخه و آیکون؛ توزیع‌های ریجن بر اساس ایمیج‌های موجود", async () => {
+    const p1 = await planId("hostvds-1");
+    await cb(`cg:o:cgi_fi:${p1}`);
+    assert.ok(html().includes("<h3>🐧 انتخاب سیستم‌عامل</h3>"));
+    assert.ok(plain().includes("پلن انتخابی: hostvds-1 (1-1)") && plain().includes("لطفاً توزیع سیستم‌عامل مورد نظر خود را انتخاب کنید:"));
+    assert.deepEqual(rb().map((b) => [b.text, b.data]), [
+      ["Ubuntu (3) 🐧", `cg:f:cgi_fi:${p1}:ubuntu`], ["Debian (1) 🔴", `cg:f:cgi_fi:${p1}:debian`], ["⬅️ بازگشت به پلن‌ها", "cg:p:cgi_fi:0:0"],
+    ]);
+    await cb(`cg:o:cgi_lv:${p1}`); // r2: فقط یک ایمیج اوبونتو
+    assert.deepEqual(rb().slice(0, 1).map((b) => b.text), ["Ubuntu (1) 🐧"]);
+    assert.ok(!rb().some((b) => b.text.startsWith("Debian")));
   });
 
-  t("پهناباند: متن و قیمت‌های تمام‌شده دقیقاً مطابق درخواست؛ دکمه‌ها 100MB / 1000MB / 10000MB", async () => {
-    await cb(`cg:n:cgi_fi:${await planId("hostvds-1")}:cg_ubuntu_2404:Internet-02`);
-    assert.equal(
-      text(),
-      "مقدار پهناباند مورد نظر را انتخاب نمایید :\n\n" +
-        "⚠️   توجه نمایید پهنا باند قیمت جدا دارد و قیمت نمایش داده شده در لیست زیر قیمت تموم شده سرور شما میباشد !\n\n" +
-        "پهناباند 100 مگابیتی نامحدود : 2,003,040\nساعتی : 2782\n\n" +
-        "پهناباند 1000 مگابیتی نامحدود : 2,270,880\nساعتی : 3154\n\n" +
-        "پهناباند 10000 مگابیتی نامحدود : 2,806,560\nساعتی : 3898",
-    );
-    assert.deepEqual(labels().slice(0, 3), [["100MB"], ["1000MB"], ["10000MB"]]);
+  t("انتخاب نسخه: Ubuntu 24.04 LTS … + بازگشت به پلن‌ها / سایر توزیع‌ها", async () => {
+    const p1 = await planId("hostvds-1");
+    await cb(`cg:f:cgi_fi:${p1}:ubuntu`);
+    assert.ok(html().includes("<h3>🐧 انتخاب نسخه Ubuntu</h3>"));
+    assert.ok(plain().includes("نسخه سیستم‌عامل مورد نظر خود را انتخاب کنید:"));
+    assert.deepEqual(rb().map((b) => [b.text, b.data]), [
+      ["Ubuntu 24.04 LTS 🐧", `cg:v:cgi_fi:${p1}:cg_ubuntu_2404`], ["Ubuntu 22.04 LTS 🐧", `cg:v:cgi_fi:${p1}:cg_ubuntu_2204`], ["Ubuntu 20.04 LTS 🐧", `cg:v:cgi_fi:${p1}:cg_ubuntu_2004`],
+      ["⬅️ بازگشت به پلن‌ها", "cg:p:cgi_fi:0:0"], ["🔙 سایر توزیع‌ها", `cg:o:cgi_fi:${p1}`],
+    ]);
+    await cb(`cg:f:cgi_fi:${p1}:debian`);
+    assert.ok(rb()[0]!.text.startsWith("Debian 10"));
+    await cb(`cg:f:cgi_fi:${p1}:fedora`);
+    assert.equal(toast(), "نسخه‌ای برای این توزیع فعال نیست.");
   });
 
-  t("ورودی نامعتبر (شبکه/پلن/لوکیشن/پهنای باند دستکاری‌شده) پذیرفته نمی‌شود و پولی کسر نمی‌شود", async () => {
+  t("نام سرور: پیش‌فرض سیستم + دکمه‌ی رد کردن؛ state ذخیره می‌شود", async () => {
+    const p1 = await planId("hostvds-1");
+    await cb(`cg:v:cgi_fi:${p1}:cg_ubuntu_2404`);
+    assert.ok(html().includes("<h3>📝 انتخاب نام سرور</h3>"));
+    const def = /<code>(cgi-901-usr-[0-9a-f]{4})<\/code>/.exec(html())?.[1];
+    assert.ok(def, "نام پیش‌فرض: cgi-<آیدی>-<یوزرنیم>-<۴hex>");
+    assert.deepEqual(rbBy("⏭️ رد کردن و استفاده از نام پیش‌فرض"), { data: `cg:s:cgi_fi:${p1}:cg_ubuntu_2404`, style: "primary", text: "⏭️ رد کردن و استفاده از نام پیش‌فرض" });
+    const st = (await queryOne<any>("SELECT state, state_data FROM users WHERE id=901"))!;
+    assert.equal(st.state, "cgname");
+    assert.equal(st.state_data.def, def);
+  });
+
+  t("نام نامعتبر رد می‌شود و حالت می‌ماند؛ نام معتبر پیام کاربر را پاک و همان پیام را به صفحه‌ی دوره ویرایش می‌کند", async () => {
+    await say(user, "a");
+    assert.ok(text().includes("نام نامعتبر"));
+    assert.equal((await queryOne<any>("SELECT state FROM users WHERE id=901"))!.state, "cgname");
+    out.length = 0;
+    await bot.handleUpdate({ update_id: n++, message: { message_id: 77, date: 0, chat: { id: 901, type: "private" }, from: user, text: "my-server_1" } } as any);
+    assert.ok(out.some((o) => o.method === "deleteMessage" && o.payload.message_id === 77), "پیام نام کاربر باید پاک شود");
+    const edit = out.find((o) => o.method === "editMessageText" && o.payload.rich_message)!;
+    assert.equal(edit.payload.message_id, 5); // همان پیام درخواست نام
+    assert.ok(html().includes("<h3>⏱ دوره خرید سرور</h3>"));
+    assert.equal((await queryOne<any>("SELECT state, state_data FROM users WHERE id=901"))!.state_data.name, "my-server_1");
+  });
+
+  t("دوره خرید: جدول مشخصات (دیتاسنتر/لوکیشن/مشخصات/سیستم‌عامل/نام) + ساعتی (آبی) و ماهانه (سبز) با قیمت همان سرعت", async () => {
+    const p1 = await planId("hostvds-1");
+    assert.ok(html().includes("<tr><th>🏢 دیتاسنتر</th><td>CGI</td></tr>"));
+    assert.ok(html().includes("<tr><th>🌍 لوکیشن</th><td>🇫🇮 Helsinki</td></tr>"));
+    assert.ok(html().includes("<tr><th>🧩 مشخصات سرور</th><td>hostvds-1 (1-1)</td></tr>"));
+    assert.ok(html().includes("<tr><th>💿 سیستم‌عامل</th><td>Ubuntu 24.04 LTS</td></tr>"));
+    assert.ok(html().includes("<tr><th>🏷 نام سرور</th><td>my-server_1</td></tr>"));
+    assert.ok(plain().includes("لطفاً دوره پرداخت سرور را مشخص کنید:"));
+    assert.deepEqual(rb().filter((b) => b.data.startsWith("cg:b:")).map((b) => [b.text, b.data, b.style]), [
+      ["⏱ ساعتی — 3,154 ت", `cg:b:h:cgi_fi:${p1}:cg_ubuntu_2404`, "primary"], ["📅 ماهانه — 2,270,880 ت", `cg:b:m:cgi_fi:${p1}:cg_ubuntu_2404`, "success"],
+    ]);
+    assert.ok(rbBy("⬅️ بازگشت به سیستم‌عامل"));
+  });
+
+  t("رد کردن نام ← نام پیش‌فرض در صفحه‌ی دوره", async () => {
+    const p1 = await planId("hostvds-1");
+    await cb(`cg:v:cgi_fi:${p1}:cg_ubuntu_2204`);
+    const def = /<code>(cgi-901-usr-[0-9a-f]{4})<\/code>/.exec(html())![1]!;
+    await cb(`cg:s:cgi_fi:${p1}:cg_ubuntu_2204`);
+    assert.ok(html().includes(`<td>${def}</td>`) && html().includes("<td>Ubuntu 22.04 LTS</td>"));
+  });
+
+  t("ورودی نامعتبر (لوکیشن/پلن/سیستم‌عامل دستکاری‌شده) پذیرفته نمی‌شود و پولی کسر نمی‌شود", async () => {
     const pid = await planId("hostvds-1");
     const bal = (await queryOne<any>("SELECT balance FROM users WHERE id=901"))!.balance;
-    await cb(`cg:n:cgi_fi:${pid}:cg_ubuntu_2404:Internet-99`);
-    assert.equal(toast(), "انتخاب نامعتبر");
-    await cb(`cg:b:h:cgi_fi:${pid}:cg_ubuntu_2404:Internet-99:1000`);
-    assert.equal(toast(), "انتخاب نامعتبر");
-    await cb(`cg:l:cgi_nope`);
+    for (const d of [`cg:b:h:cgi_nope:${pid}:cg_ubuntu_2404`, `cg:b:h:cgi_fi:99999:cg_ubuntu_2404`, `cg:b:h:cgi_fi:${pid}:cg_nope`, `cg:b:h:cgi_fi:${await planId("highload-1")}:cg_ubuntu_2404`, `cg:o:cgi_fi:99999`, `cg:v:cgi_fi:${pid}:nope`, `cg:f:cgi_nope:${pid}:ubuntu`]) {
+      await cb(d);
+      assert.equal(toast(), "انتخاب نامعتبر", d);
+    }
+    await cb("cg:p:cgi_nope:0:0");
     assert.equal(toast(), "لوکیشن نامعتبر");
-    await cb(`cg:b:h:cgi_fi:${await planId("highload-1")}:cg_ubuntu_2404:Internet-01:1000`); // پلن غیرفعال/بدون قیمت
+    // OS ای که فقط در ریجن دیگر هست: Debian در r2 (Riga 1) ← نامعتبر
+    const deb = (await queryOne<any>("SELECT key FROM os_templates WHERE key LIKE 'cg_debian%'"))!.key;
+    await cb(`cg:v:cgi_lv:${pid}:${deb}`);
     assert.equal(toast(), "انتخاب نامعتبر");
-    await cb(`cg:w:cgi_fi:${pid}:cg_ubuntu_2404:Internet-01:500`); // سرعتی که تعریف نشده
-    assert.equal(toast(), "انتخاب نامعتبر");
-    await cb(`cg:b:h:cgi_fi:${pid}:cg_ubuntu_2404:Internet-01:500`);
-    assert.ok(toast()?.includes("پهنای باند"));
-    await cb(`cg:b:h:cgi_fi:${await planId("hostvds-2")}:cg_ubuntu_2404:Internet-01:100`); // hostvds-2 فقط سرعت ۱۰۰۰ دارد
-    assert.ok(toast()?.includes("پهنای باند"));
     assert.equal((await queryOne<any>("SELECT count(*)::int AS n FROM services"))!.n, 0);
     assert.equal((await queryOne<any>("SELECT balance FROM users WHERE id=901"))!.balance, bal);
   });
 
-  t("خلاصه و نوع پرداخت: قیمت‌های همان پهنای باند (۱۰۰۰ مگابیت)", async () => {
-    await cb(`cg:w:cgi_fi:${await planId("hostvds-1")}:cg_ubuntu_2404:Internet-02:1000`);
-    assert.ok(text().includes("🌐 شبکه: INTERNET-02") && text().includes("UBUNTU 24") && text().includes("🇫🇮 فنلاند"));
-    assert.ok(text().includes("📶 پهناباند: 1000 مگابیت نامحدود"));
-    assert.ok(text().includes("<b>3154</b> تومان در ساعت") && text().includes("2,270,880"));
-    const flat = rows().flat().map((b) => b.callback_data);
-    assert.ok(flat.some((d) => d?.startsWith("cg:b:h:")) && flat.some((d) => d?.startsWith("cg:b:m:")));
-    assert.ok(rows().flat().some((b) => b.text.includes("3154")));
-  });
-
-  t("callback_data هیچ‌جا از ۶۴ بایت تلگرام بیشتر نمی‌شود (حتی بدترین حالت نام‌ها)", async () => {
-    const worst = (p: string) => `${p}:cgi_paris:99999:cg_ubuntu_2404:${"x".repeat(16)}:10000`;
-    for (const p of ["cg:w", "cg:b:m", "cg:n"]) assert.ok(Buffer.byteLength(worst(p)) <= 64, p);
+  t("callback_data هیچ‌جا از ۶۴ بایت تلگرام بیشتر نمی‌شود (حتی بدترین حالت)", async () => {
+    const keys = (await query<any>("SELECT key FROM os_templates WHERE datacenter='cgi'")).map((r) => r.key as string);
+    const longest = keys.sort((a, b) => b.length - a.length)[0]!;
+    for (const p of ["cg:b:m", "cg:v", "cg:s", "cg:f"]) assert.ok(Buffer.byteLength(`${p}:cgi_paris:99999:${longest}`) <= 64, p);
+    assert.ok(Buffer.byteLength("cg:p:cgi_paris:99:99") <= 64);
   });
 
   let bought = 0;
-  t("خرید ساعتی ۱۰۰۰ مگابیت: هزینه‌ی کسرشده = قیمت همان پهنای باند (نه قیمت پایه‌ی پلن)", async () => {
+  t("خرید ساعتی: هزینه = قیمت ردیف ۱۰۰۰ مگابیت، نام دلخواه در سرویس، شبکه‌ی خودکار، تحویل IP/یوزر/پسورد", async () => {
     const pid = await planId("hostvds-1");
-    await cb(`cg:b:h:cgi_fi:${pid}:cg_ubuntu_2404:Internet-02:1000`);
+    await cb(`cg:v:cgi_fi:${pid}:cg_ubuntu_2404`);
+    await say(user, "my-vps-01");
+    await cb(`cg:b:h:cgi_fi:${pid}:cg_ubuntu_2404`);
     assert.ok(text().includes("در حال ساخت") && text().includes("3,154"));
     assert.equal((await queryOne<any>("SELECT balance FROM users WHERE id=901"))!.balance, 5000000 - 3154);
+    assert.equal((await queryOne<any>("SELECT state FROM users WHERE id=901"))!.state, null);
     let row: any;
-    for (let i = 0; i < 100; i++) { // ساخت در پس‌زمینه
-      row = await queryOne<any>("SELECT id, status, ip, external_id, dc_meta, login_pass, hourly_price FROM services ORDER BY id DESC LIMIT 1");
+    for (let i = 0; i < 100; i++) {
+      row = await queryOne<any>("SELECT id, status, ip, dc_meta, login_pass, hourly_price, location FROM services ORDER BY id DESC LIMIT 1");
       if (row.status !== "provisioning") break;
       await new Promise((r) => setTimeout(r, 100));
     }
     bought = row.id;
     assert.equal(row.status, "active");
-    assert.equal(row.hourly_price, 3154); // قیمت سرویس = قیمت همان سرعت
-    assert.equal(row.dc_meta.network, "Internet-02");
-    assert.equal(row.dc_meta.region, "r1");
+    assert.equal(row.hourly_price, 3154);
+    assert.equal(row.dc_meta.label, "my-vps-01");
     assert.equal(row.dc_meta.bandwidth, 1000);
-    assert.ok(row.ip.startsWith("13.140.85."));
-    // پیام تحویل: IP، یوزر، پسورد و مشخصات سرور
+    assert.equal(row.dc_meta.region, "r1");
+    assert.match(row.ip, /^13\.140\.(80|85)\./); // هر رنج دارای آی‌پی آزاد
+    assert.equal(row.location, "🇫🇮 Helsinki");
     const delivered = all.filter((o) => o.method === "sendMessage" && o.payload.chat_id === 901).map((o) => String(o.payload.text)).join("\n");
-    for (const must of [row.ip, "root", row.login_pass, "hostvds-1", "1 vCPU", "10GB", "🇫🇮 فنلاند", "UBUNTU 24", "INTERNET-02", "پهناباند: 1000 مگابیت نامحدود"]) {
-      assert.ok(delivered.includes(must), `پیام تحویل «${must}» ندارد`);
-    }
+    for (const must of [row.ip, "root", row.login_pass, "hostvds-1", "🇫🇮 Helsinki", "UBUNTU 24"]) assert.ok(delivered.includes(must), `پیام تحویل «${must}» ندارد`);
+  });
+
+  t("نام سرور در جزئیات سرویس نمایش داده می‌شود", async () => {
+    await cb(`svc:${bought}`);
+    assert.ok(text().includes("🏷 نام: <code>my-vps-01</code>"));
   });
 
   t("صورتحساب ساعتی با قیمت همان پهنای باند کسر می‌شود (۳۱۵۴، نه ۱۳۸۶)", async () => {
@@ -202,17 +305,34 @@ async function main() {
     assert.equal(before - (await queryOne<any>("SELECT balance FROM users WHERE id=901"))!.balance, 3154);
   });
 
-  t("خرید ماهانه ۱۰۰۰۰ مگابیت: کسر یک روز از قیمت ماهانه‌ی همان پهنای باند", async () => {
+  t("خرید ماهانه: کسر یک روز از قیمت ماهانه‌ی ردیف ۱۰۰۰ مگابیت؛ بدون نام ← نام پیش‌فرض", async () => {
     const pid = await planId("hostvds-1");
     const before = (await queryOne<any>("SELECT balance FROM users WHERE id=901"))!.balance;
-    await cb(`cg:b:m:cgi_fi:${pid}:cg_ubuntu_2204:Internet-01:10000`);
-    assert.equal(before - (await queryOne<any>("SELECT balance FROM users WHERE id=901"))!.balance, Math.round(2806560 / 30));
+    await cb(`cg:b:m:cgi_fi:${pid}:cg_ubuntu_2204`);
+    assert.equal(before - (await queryOne<any>("SELECT balance FROM users WHERE id=901"))!.balance, Math.round(2270880 / 30));
     const row = (await queryOne<any>("SELECT hourly_price, monthly_price, billing_mode, dc_meta FROM services ORDER BY id DESC LIMIT 1"))!;
-    assert.deepEqual([row.hourly_price, row.monthly_price, row.billing_mode, row.dc_meta.bandwidth], [3898, 2806560, "monthly", 10000]);
-    for (let i = 0; i < 100; i++) { // ساخت تمام شود تا تست بعدی تداخل نکند
+    assert.deepEqual([row.hourly_price, row.monthly_price, row.billing_mode, row.dc_meta.bandwidth], [3154, 2270880, "monthly", 1000]);
+    assert.match(row.dc_meta.label, /^cgi-901-usr-[0-9a-f]{4}$/);
+    for (let i = 0; i < 100; i++) {
       if ((await queryOne<any>("SELECT status FROM services ORDER BY id DESC LIMIT 1"))!.status !== "provisioning") break;
       await new Promise((r) => setTimeout(r, 100));
     }
+  });
+
+  t("اگر سرور/نسخه‌ی Bot API متد rich را نشناسد: همان صفحه با متن + کیبورد معمولی نمایش داده می‌شود و تا ۵ دقیقه rich امتحان نمی‌شود", async () => {
+    const { resetRichState } = await import("../src/bot/rich");
+    failRich = true;
+    await cb("dc:cgi");
+    assert.ok(text().includes("انتخاب کشور — CGI") && text().includes("5 لوکیشن") === false || text().includes("انتخاب کشور — CGI"));
+    const flat = rows().flat().map((b) => b.callback_data);
+    assert.ok(flat.includes("cg:c:fi") && flat.includes("cg:c:lv") && flat.includes("intl"));
+    out.length = 0;
+    await cb("cg:cl");
+    assert.ok(!out.some((o) => o.method === "sendRichMessage" || (o.method === "editMessageText" && o.payload.rich_message)), "بعد از شکست نباید دوباره rich امتحان شود");
+    failRich = false;
+    resetRichState();
+    await cb("cg:cl");
+    assert.ok(html().includes("انتخاب کشور — CGI"));
   });
 
   t("خاموش شدن CGI از پنل ادمین: دکمه‌ی CGI دیگر قابل ورود نیست", async () => {

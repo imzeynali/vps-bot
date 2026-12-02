@@ -358,10 +358,14 @@ async function main() {
     assert.equal(byName["highload-1"].active, false); // قیمت پیش‌فرض ندارد ← غیرفعال
     assert.equal(byName["hostvds-1"].dc_ref, "hostvds-1"); // نام، نه UUID
     const oses = await query<any>("SELECT key, name, dc_ref, active FROM os_templates WHERE datacenter='cgi' ORDER BY key");
-    assert.deepEqual(oses.filter((o) => o.active).map((o) => [o.key, o.name, o.dc_ref]), [
+    // اوبونتوها با کلیدهای قدیمی + Debian از ایمیج‌های عمومی؛ ایمیج آماده‌ی پنل (prebuilt_…) هرگز فروخته نمی‌شود
+    const act = oses.filter((o) => o.active).map((o) => [o.key.startsWith("cg_debian") ? "cg_debian*" : o.key, o.name, o.dc_ref]);
+    assert.deepEqual(act, [
+      ["cg_debian*", "Debian 10", "Debian-10-amd64"],
       ["cg_ubuntu_2004", "UBUNTU 20", "Ubuntu-20.04-amd64"], ["cg_ubuntu_2204", "UBUNTU 22", "Ubuntu-22.04-amd64"], ["cg_ubuntu_2404", "UBUNTU 24", "Ubuntu-24.04-amd64"],
     ]);
-    assert.equal(oses.find((o) => o.key === "cg_debian_12").active, false);
+    assert.ok(!oses.some((o) => /prebuilt/i.test(o.dc_ref)));
+    assert.ok(oses.every((o) => o.key.length <= 24)); // callback_data ≤ ۶۴ بایت
     const locs = await query<any>("SELECT key, title, dc_ref, active FROM locations WHERE datacenter='cgi' ORDER BY key");
     assert.deepEqual(locs.filter((l) => l.active).map((l) => [l.key, l.dc_ref]), [["cgi_fi", "r1"], ["cgi_paris", "r2"]]);
     assert.equal(locs.find((l) => l.key === "cgi_lv").active, false); // نگاشت ندارد ← غیرفعال
@@ -373,6 +377,16 @@ async function main() {
     // نگاشت لاتویا بعداً اضافه می‌شود ← فعال می‌شود
     await seedCatalog({ lv: "r2" });
     assert.equal((await queryOne<any>("SELECT active FROM locations WHERE key='cgi_lv'"))!.active, true);
+    // کدهای جدید: چند لوکیشن برای یک کشور (Riga 1/2) و شهر دلخواه (us=ریجن:Dallas)
+    const c = await seedCatalog({ lv: "r1", lv2: "r2", us: "r1:Dallas", us2: "r2:Fremont", zz: "r1" });
+    const t = Object.fromEntries((await query<any>("SELECT key, title, dc_ref, active FROM locations WHERE datacenter='cgi'")).map((l) => [l.key, l]));
+    assert.equal(t.cgi_lv.title, "🇱🇻 Riga 1");
+    assert.equal(t.cgi_lv2.title, "🇱🇻 Riga 2");
+    assert.equal(t.cgi_us.title, "🇺🇸 Dallas");
+    assert.equal(t.cgi_us2.title, "🇺🇸 Fremont");
+    assert.equal(t.cgi_us2.dc_ref, "r2");
+    assert.equal(t.cgi_zz, undefined); // کشور ناشناخته ساخته نمی‌شود
+    assert.ok(c.locations.active.some((x) => x.includes("Riga 2")));
     // برای بقیه‌ی تست‌ها
     await query("DELETE FROM plans WHERE datacenter='cgi'");
     await query("DELETE FROM os_templates WHERE datacenter='cgi'");

@@ -26,7 +26,7 @@ export async function purchaseService(i: {
   osKey: string;
   mode: BillingMode;
   /** داده‌ی کمکی دیتاسنتر (مثلاً شبکه‌ی انتخابی CGI) — در services.dc_meta ذخیره می‌شود */
-  dcMeta?: { network?: string; bandwidth?: number };
+  dcMeta?: { network?: string; bandwidth?: number; label?: string };
 }): Promise<PurchaseResult> {
   return withTx<PurchaseResult>(async (c) => {
     const p = (await c.query<Plan>("SELECT * FROM plans WHERE id=$1 AND active", [i.planId])).rows[0];
@@ -43,7 +43,12 @@ export async function purchaseService(i: {
     // دیتاسنترهای چندریجنی: لوکیشن باید به یک ریجن وصل باشد؛ شبکه‌ی انتخابی (اگر هست) فقط حروف/عدد/خط‌تیره
     if (dc.id !== "virtualizor" && !loc.dc_ref) return { error: "❌ این لوکیشن هنوز به دیتاسنتر وصل نشده است." };
     if (i.dcMeta?.network && !/^[\w-]{1,24}$/.test(i.dcMeta.network)) return { error: "❌ شبکه‌ی انتخابی نامعتبر است." };
-    const dcMeta: Record<string, unknown> = { ...(loc.dc_ref ? { region: loc.dc_ref } : {}), ...(i.dcMeta?.network ? { network: i.dcMeta.network } : {}) };
+    if (i.dcMeta?.label && !/^[A-Za-z0-9][\w .-]{0,31}$/.test(i.dcMeta.label)) return { error: "❌ نام سرور نامعتبر است." };
+    const dcMeta: Record<string, unknown> = {
+      ...(loc.dc_ref ? { region: loc.dc_ref } : {}),
+      ...(i.dcMeta?.network ? { network: i.dcMeta.network } : {}),
+      ...(i.dcMeta?.label ? { label: i.dcMeta.label } : {}), // نام دلخواه کاربر برای سرور (فقط نمایشی)
+    };
 
     // ── قیمت: اگر برای پلن «پهنای باند» تعریف شده، قیمت تمام‌شده‌ی همان سرعت جایگزین قیمت پلن می‌شود (هزینه‌ی ساعتی/ماهانه‌ی سرویس) ──
     let unitHourly = p.hourly_price;

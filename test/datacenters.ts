@@ -33,7 +33,9 @@ async function main() {
   t("registry: virtualizor (ir) و cgi (intl) ثبت شده‌اند", async () => {
     assert.equal(DC.getDatacenter("virtualizor")?.region, "ir");
     assert.equal(DC.getDatacenter("cgi")?.region, "intl");
-    assert.deepEqual(DC.listDatacenters("intl").map((d) => d.id), ["cgi"]);
+    // همه‌ی دیتاسنترهای بین‌الملل ثبت شده‌اند (cgi + h3c + virtua + upcloud + xzone)؛ ایران فقط virtualizor
+    assert.deepEqual(DC.listDatacenters("intl").map((d) => d.id).sort(), ["cgi", "h3c", "upcloud", "virtua", "xzone"]);
+    assert.deepEqual(DC.listDatacenters("ir").map((d) => d.id), ["virtualizor"]);
     assert.throws(() => DC.registerDatacenter(DC.getDatacenter("cgi")!), /تکراری/);
   });
 

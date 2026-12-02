@@ -156,7 +156,7 @@ export function registerBuy(bot: Bot<BotContext>) {
  */
 export async function performPurchase(
   ctx: BotContext,
-  i: { planId: number; locKey: string; osKey: string; mode: "hourly" | "monthly"; dcMeta?: { network?: string; bandwidth?: number } },
+  i: { planId: number; locKey: string; osKey: string; mode: "hourly" | "monthly"; dcMeta?: { network?: string; bandwidth?: number; label?: string } },
 ) {
   const mode = i.mode;
   // ۱) کسر هزینه + ثبت سرویس (provisioning) در یک تراکنش سریع؛ ساخت روی دیتاسنتر بعد از commit
