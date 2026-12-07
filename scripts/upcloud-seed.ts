@@ -1,10 +1,14 @@
 export {};
-/** ورود کاتالوگ UpCloud از API به ربات. اجرا: npm run upcloud:seed   (UPCLOUD_PRICES=نام=قیمت‌ساعتی‌تومان,... اختیاری) */
+/**
+ * ورود کاتالوگ UpCloud از API به ربات. اجرا: npm run upcloud:seed [-- --random-prices]
+ *  UPCLOUD_PRICES=نام=قیمت‌ساعتی‌تومان,... (اختیاری) | --random-prices یا UPCLOUD_RANDOM_PRICES=1: قیمت تصادفیِ موقت برای پلن‌های بدون قیمت (و فعال‌سازی همه)
+ */
 async function main() {
   const { seedCatalog } = await import("../src/datacenters/upcloud/seed");
   const { pool } = await import("../src/core");
-  const r = await seedCatalog();
-  console.log(`✅ پلن‌ها: ${r.plans.created} جدید | ${r.plans.activated} فعال/قیمت‌دار شد (بقیه تا قیمت‌گذاری غیرفعال‌اند)`);
+  const r = await seedCatalog(process.argv.includes("--random-prices") ? { randomPrices: true } : {});
+  console.log(`✅ پلن‌ها: ${r.plans.created} جدید | ${r.plans.activated} فعال/قیمت‌دار شد${r.plans.random ? ` (${r.plans.random} مورد با قیمت تصادفیِ موقت)` : ""} | کل ${r.plans.list.length}`);
+  if (r.plans.random) console.log("⚠️ قیمت‌های تصادفی جایگزین موقت‌اند و ربطی به هزینه‌ی واقعی UpCloud ندارند؛ قبل از فروش واقعی از «پنل مدیریت ← پلن‌ها» اصلاحشان کنید.");
   console.log(`✅ سیستم‌عامل‌ها: ${r.os.upserted} مورد | ${r.os.disabled} غیرفعال شد`);
   console.log(`✅ لوکیشن‌ها: ${r.locations.active.join("، ") || "—"}`);
   if (r.locations.missing.length) console.log(`⚠️ در حساب پیدا نشد: ${r.locations.missing.join("، ")}`);

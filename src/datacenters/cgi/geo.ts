@@ -26,6 +26,9 @@ export const COUNTRIES: Record<string, CountryMeta> = {
   it: { flag: "🇮🇹", fa: "ایتالیا", city: "Milan" },
   es: { flag: "🇪🇸", fa: "اسپانیا", city: "Madrid" },
   ua: { flag: "🇺🇦", fa: "اوکراین", city: "Kyiv" },
+  au: { flag: "🇦🇺", fa: "استرالیا", city: "Sydney" },
+  dk: { flag: "🇩🇰", fa: "دانمارک", city: "Copenhagen" },
+  no: { flag: "🇳🇴", fa: "نروژ", city: "Stavanger" },
 };
 /** نمایش کشور ناشناخته */
 export const UNKNOWN_COUNTRY: CountryMeta = { flag: "🌐", fa: "سایر", city: "" };
@@ -37,7 +40,7 @@ export const COUNTRY_ORDER = ["fi", "nl", "lv", "de", "fr", "hk", "us", "gb", "s
 export const COUNTRY_BY_NAME: Record<string, string> = {
   finland: "fi", netherlands: "nl", latvia: "lv", germany: "de", france: "fr", "hong kong": "hk", "united states": "us", "united kingdom": "gb",
   sweden: "se", singapore: "sg", japan: "jp", canada: "ca", india: "in", poland: "pl", romania: "ro", switzerland: "ch", austria: "at", italy: "it",
-  spain: "es", ukraine: "ua",
+  spain: "es", ukraine: "ua", australia: "au", denmark: "dk", norway: "no",
 };
 
 export const LEGACY_CODES = ["paris", "nl", "lv", "fi"] as const;
@@ -105,9 +108,9 @@ export function prettyImage(image: string): string {
 }
 
 /** کلید کوتاه (≤ ۲۴ نویسه) برای os_templates.key از نام ایمیج */
-export function osKeyOf(image: string): string {
+export function osKeyOf(image: string, prefix = "cg"): string {
   const slug = image.toLowerCase().replace(/\.(qcow2|img|raw)$/i, "").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
   let h = 0;
   for (const ch of image) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return `cg_${slug.slice(0, 16)}_${h.toString(36).slice(0, 4)}`.slice(0, 24);
+  return `${prefix}_${slug.slice(0, 16)}_${h.toString(36).slice(0, 4)}`.slice(0, 24);
 }

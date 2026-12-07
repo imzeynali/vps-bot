@@ -4,11 +4,11 @@
 روی سرور (با کاربر root) فقط یک دستور بزنید و مراحل منوی انگلیسی را دنبال کنید
 (`OWNER/REPO` را با آدرس گیت‌هاب خودتان عوض کنید):
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/imzeynali/vps-bot/main/install.sh)
+bash <(curl -Ls https://raw.githubusercontent.com/OWNER/REPO/main/install.sh)
 ```
 اگر با `sudo` اجرا می‌کنید این فرم مطمئن‌تر است:
 ```bash
-sudo bash -c "$(curl -Ls https://raw.githubusercontent.com/imzeynali/vps-bot/main/install.sh)"
+sudo bash -c "$(curl -Ls https://raw.githubusercontent.com/OWNER/REPO/main/install.sh)"
 ```
 نصب‌کننده خودکار این موارد را انجام می‌دهد: Node.js 22، PostgreSQL، Nginx، SSL رایگان (Let's Encrypt)،
 ساخت دیتابیس و جدول‌ها، build، سرویس systemd، تایمر صورتحساب هر دقیقه و ثبت وبهوک تلگرام.
@@ -213,3 +213,14 @@ Next.js حلقه پس‌زمینه ندارد؛ باید هر دقیقه این 
 - **سیستم‌عامل:** `cgi:seed` همه‌ی ایمیج‌های عمومیِ Ubuntu، Debian، AlmaLinux، Rocky، CentOS، Fedora و سایر لینوکس‌ها را وارد می‌کند (ویندوز و ایمیج‌های آماده‌ی پنل مثل `prebuilt_…` رد می‌شوند).
 - **نام سرور:** نام دلخواه (یا پیش‌فرض `cgi-<آیدی>-<یوزر>-<۴hex>`) در `services.dc_meta.label` ذخیره و در «سرویس‌های من» نمایش داده می‌شود.
 - تست‌ها: `npm run test:cgimenu` (روی دیتابیس واقعی)، `npm run test:rich`.
+
+
+## جریان خرید UpCloud (مثل CGI، با پیام‌های Rich)
+
+مسیر کاربر: **بین‌الملل ← UpCloud ← کشور ← (لوکیشن) ← سرور (فیلتر + جدول + صفحه‌بندی) ← توزیع ← نسخه ← نام ← دوره ← ساخت**. منطق مشترک CGI و UpCloud در `src/bot/handlers/richBuy.ts` است و هر دیتاسنتر فقط یک آداپتور دارد (`buyCgi.ts`، `buyUpcloud.ts`).
+
+- **کشورها و لوکیشن‌ها:** هر زون عمومی UpCloud یک لوکیشن است؛ کشور از پیشوند زون (fi-hel1 ← فنلاند، uk-lon1 ← انگلستان). `UPCLOUD_ZONES` خالی = همه‌ی زون‌ها.
+- **پلن‌ها:** همه‌ی پلن‌های قابل خرید (GPU و custom نه). چون ده‌ها پلن مشخصات یکسان دارند، جدول ستون «پلن» دارد و ۱۵ پلن در هر صفحه نمایش داده می‌شود (◀️ قبلی / بعدی ▶️). دیسک و tier هر پلن از خود API خوانده می‌شود.
+- **سیستم‌عامل‌ها:** همه‌ی تمپلیت‌های عمومیِ لینوکس (Ubuntu، Debian، AlmaLinux، Rocky، CentOS، Fedora، …). ویندوز، NVIDIA/CUDA، کنترل‌پنل‌ها و RHEL/SLES رد می‌شوند؛ در حالت `userdata` فقط تمپلیت‌های cloud-init. هر سیستم‌عامل فقط روی پلنی نمایش داده می‌شود که دیسکش از اندازه‌ی تمپلیت کمتر نباشد.
+- **قیمت تصادفی (جایگزین موقت):** `npm run upcloud:seed -- --random-prices` (یا `UPCLOUD_RANDOM_PRICES=1`) به پلن‌هایی که قیمت ندارند قیمتی متناسب با CPU/RAM/دیسک × ضریب تصادفی (۰٫۹ تا ۱٫۲۵) می‌دهد و همه را فعال می‌کند. قیمتی که ادمین یا `UPCLOUD_PRICES` گذاشته هرگز بازنویسی نمی‌شود. **این قیمت‌ها ربطی به هزینه‌ی واقعی UpCloud ندارند؛ قبل از فروش واقعی اصلاحشان کنید.**
+- تست: `npm run test:upcloudmenu` (روی دیتابیس واقعی + API شبیه‌ساز).

@@ -88,8 +88,8 @@ const baseConfig = {
   upcloud: {
     apiUrl: (process.env.UPCLOUD_API_URL || "https://api.upcloud.com/1.3").trim().replace(/\/+$/, ""),
     token: (process.env.UPCLOUD_TOKEN ?? "").trim(),
-    /** زون‌هایی که لوکیشن می‌شوند (جدا با کاما)؛ فقط زون‌های موجود در حساب ساخته می‌شوند */
-    zones: (process.env.UPCLOUD_ZONES || "fi-hel1,de-fra1,nl-ams1,uk-lon1,us-nyc1,sg-sin1,pl-waw1,es-mad1").split(",").map((z) => z.trim()).filter(Boolean),
+    /** زون‌هایی که لوکیشن می‌شوند (جدا با کاما)؛ خالی = همه‌ی زون‌های عمومی حساب */
+    zones: (process.env.UPCLOUD_ZONES ?? "").split(",").map((z) => z.trim()).filter(Boolean), // خالی = همه‌ی زون‌های عمومی حساب
     /** userdata: پسورد ربات با cloud-init (user_data) ثبت می‌شود؛ api: پسورد ساخته‌شده‌ی UpCloud از پاسخ ساخت خوانده می‌شود */
     passwordMode: (process.env.UPCLOUD_PASSWORD_MODE === "api" ? "api" : "userdata") as "api" | "userdata",
     tier: (process.env.UPCLOUD_TIER || "maxiops").trim(),

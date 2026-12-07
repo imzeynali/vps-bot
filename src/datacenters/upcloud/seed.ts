@@ -1,13 +1,16 @@
 import { config, query, queryOne } from "@/core";
+import { COUNTRIES, OTHER_RE, osKeyOf } from "../cgi/geo";
 import { call, listIn } from "./http";
+import { ccOfZone } from "./geo";
 
 /**
  * کاتالوگ UpCloud را از API می‌خواند و در جدول‌های ربات می‌ریزد (idempotent).
- *  - پلن‌ها: GET /plan (GPU و custom حذف)؛ غیرفعال و بدون قیمت، تا قیمت (تومان) از UPCLOUD_PRICES «نام=قیمت‌ساعتی,...» یا پنل ادمین.
- *  - سیستم‌عامل‌ها: GET /storage/template ← Ubuntu 20.04 / 22.04 / 24.04.
- *  - لوکیشن‌ها: زون‌های UPCLOUD_ZONES که در GET /zone هستند (public).
+ *  - پلن‌ها: همه‌ی پلن‌های GET /plan (GPU و custom حذف). قیمت (تومان) به ترتیب: UPCLOUD_PRICES «نام=قیمت‌ساعتی,...» ← (اگر randomPrices) قیمت
+ *    تصادفیِ جایگزین متناسب با مشخصات ← وگرنه پلن غیرفعال می‌ماند تا ادمین قیمت بدهد. قیمتِ ثبت‌شده هرگز بازنویسی نمی‌شود.
+ *  - سیستم‌عامل‌ها: همه‌ی تمپلیت‌های عمومیِ لینوکس (Ubuntu/Debian/AlmaLinux/Rocky/CentOS/Fedora/…؛ ویندوز، NVIDIA/CUDA، کنترل‌پنل و RHEL/SLES رد می‌شوند).
+ *    اندازه‌ی تمپلیت (GB) در os_templates.osid ذخیره می‌شود تا فقط روی پلن‌هایی با دیسک کافی نمایش داده شود.
+ *  - لوکیشن‌ها: همه‌ی زون‌های عمومی (یا فقط UPCLOUD_ZONES)؛ کشور از روی پیشوند زون (fi-hel1 ← فنلاند).
  */
-const FLAG: Record<string, string> = { fi: "🇫🇮", de: "🇩🇪", nl: "🇳🇱", uk: "🇬🇧", us: "🇺🇸", sg: "🇸🇬", pl: "🇵🇱", es: "🇪🇸", au: "🇦🇺", se: "🇸🇪", dk: "🇩🇰", no: "🇳🇴", fr: "🇫🇷" };
 const UBUNTU = [
   { re: /ubuntu[^0-9]*20\.04/i, key: "up_ubuntu_2004", name: "UBUNTU 20" },
   { re: /ubuntu[^0-9]*22\.04/i, key: "up_ubuntu_2204", name: "UBUNTU 22" },
@@ -40,15 +43,57 @@ export function parseZones(j: Json): ZoneInfo[] {
   return listIn(j, "zones", "zone").filter((z) => z.id && z.public !== "no").map((z) => ({ id: String(z.id), description: String(z.description ?? z.id) }));
 }
 
+// ───────── قیمت تصادفی (جایگزین موقت) ─────────
+/** قیمت ساعتی (تومان) متناسب با مشخصات × ضریب تصادفی ۰٫۹ تا ۱٫۲۵؛ گرد‌شده به ۱۰ تومان. فقط جایگزین موقت است: قیمت واقعی را از پنل ادمین بگذارید. */
+export function randomPrice(p: PlanInfo, rnd: () => number = Math.random): number {
+  const base = p.cores * 1500 + (p.ramMb / 1024) * 1000 + p.diskGb * 15;
+  return Math.max(100, Math.round((base * (0.9 + rnd() * 0.35)) / 10) * 10);
+}
+
+// ───────── سیستم‌عامل از تمپلیت‌ها ─────────
+const T_EXCLUDE = /(windows|nvidia|cuda|gpu|desktop|minimal|plesk|cpanel|wordpress|lamp|lemp|docker|kubernetes|k3s|rhel|red hat|sles|enterprise|marketplace|arm64|aarch64)/i;
+export interface TemplateInfo { uuid: string; title: string; label: string; fam: string; sizeGb: number }
+/** «Ubuntu Server 24.04 LTS (Noble Numbat)» ← «Ubuntu 24.04 LTS» */
+export function prettyTemplate(title: string): string {
+  return title.replace(/\([^)]*\)/g, " ").replace(/\bserver\b/gi, " ").replace(/\s+/g, " ").trim();
+}
+export function familyOfTemplate(label: string): string {
+  const l = label.toLowerCase();
+  for (const f of ["ubuntu", "debian", "alma", "rocky", "centos", "fedora"]) if (l.startsWith(f)) return f;
+  return OTHER_RE.test(label) ? "other" : "";
+}
+/** تمپلیت‌های قابل فروش؛ در حالت userdata فقط cloud-init (user_data فقط روی آن‌ها اجرا می‌شود) */
+export function parseTemplates(j: Json, mode: "userdata" | "api" = config.upcloud.passwordMode): TemplateInfo[] {
+  const seen = new Set<string>();
+  const out: TemplateInfo[] = [];
+  for (const t of listIn(j, "storages", "storage")) {
+    const title = String(t.title ?? "");
+    if (!t.uuid || !title || (t.access && t.access !== "public") || (t.type && t.type !== "template") || (t.state && t.state !== "online")) continue;
+    if (T_EXCLUDE.test(title)) continue;
+    if (mode === "userdata" && t.template_type && t.template_type !== "cloud-init") continue;
+    const label = prettyTemplate(title);
+    const fam = familyOfTemplate(label);
+    if (!fam || seen.has(label)) continue;
+    seen.add(label);
+    out.push({ uuid: String(t.uuid), title, label, fam, sizeGb: Math.ceil(Number(t.size) || 0) });
+  }
+  return out;
+}
+const LEGACY_KEYS: Array<[RegExp, string]> = [[/^ubuntu 20\.04 lts$/i, "up_ubuntu_2004"], [/^ubuntu 22\.04 lts$/i, "up_ubuntu_2204"], [/^ubuntu 24\.04 lts$/i, "up_ubuntu_2404"]];
+const osKey = (t: TemplateInfo) => LEGACY_KEYS.find(([re]) => re.test(t.label))?.[1] ?? osKeyOf(t.label, "up");
+
+export interface SeedOpts { prices?: Record<string, number>; randomPrices?: boolean; rnd?: () => number }
 export interface SeedResult {
-  plans: { created: number; activated: number; list: PlanInfo[] };
+  plans: { created: number; activated: number; random: number; list: PlanInfo[] };
   os: { upserted: number; disabled: number };
   locations: { active: string[]; missing: string[] };
 }
 
-export async function seedCatalog(prices: Record<string, number> = parsePrices(process.env.UPCLOUD_PRICES)): Promise<SeedResult> {
+export async function seedCatalog(opts: SeedOpts = {}): Promise<SeedResult> {
+  const prices = opts.prices ?? parsePrices(process.env.UPCLOUD_PRICES);
+  const randomPrices = opts.randomPrices ?? process.env.UPCLOUD_RANDOM_PRICES === "1";
   const plans = parsePlans(await call("GET", "/plan"));
-  let created = 0, activated = 0;
+  let created = 0, activated = 0, random = 0;
   for (const p of plans) {
     let row = await queryOne<{ id: number; hourly_price: number }>("SELECT id, hourly_price FROM plans WHERE datacenter='upcloud' AND dc_ref=$1", [p.name]);
     if (!row) {
@@ -59,36 +104,36 @@ export async function seedCatalog(prices: Record<string, number> = parsePrices(p
       ))!;
       created++;
     }
-    const price = prices[p.name];
-    if (price && row.hourly_price === 0) {
+    if (row.hourly_price !== 0) continue; // قیمت ثبت‌شده (ادمین) هرگز بازنویسی نمی‌شود
+    const explicit = prices[p.name];
+    const price = explicit ?? (randomPrices ? randomPrice(p, opts.rnd) : 0);
+    if (price > 0) {
       await query("UPDATE plans SET hourly_price=$2, monthly_price=$3, active=TRUE WHERE id=$1", [row.id, price, price * 720]);
       activated++;
+      if (explicit === undefined) random++;
     }
   }
 
-  const templates = listIn(await call("GET", "/storage/template"), "storages", "storage");
+  const templates = parseTemplates(await call("GET", "/storage/template"));
   const keep: string[] = [];
-  let upserted = 0;
-  for (const rule of UBUNTU) {
-    const t = templates.find((x) => rule.re.test(String(x.title ?? "")) && !/desktop|gpu|nvidia|cuda|minimal/i.test(String(x.title)));
-    if (!t?.uuid) continue;
-    keep.push(rule.key);
+  for (const t of templates) {
+    keep.push(osKey(t));
     await query(
-      `INSERT INTO os_templates (key, name, osid, active, datacenter, dc_ref) VALUES ($1,$2,0,TRUE,'upcloud',$3)
-       ON CONFLICT (key) DO UPDATE SET dc_ref=EXCLUDED.dc_ref, name=EXCLUDED.name, active=TRUE`,
-      [rule.key, rule.name, String(t.uuid)],
+      `INSERT INTO os_templates (key, name, osid, active, datacenter, dc_ref) VALUES ($1,$2,$3,TRUE,'upcloud',$4)
+       ON CONFLICT (key) DO UPDATE SET dc_ref=EXCLUDED.dc_ref, name=EXCLUDED.name, osid=EXCLUDED.osid, active=TRUE`,
+      [osKey(t), t.label, t.sizeGb, t.uuid],
     );
-    upserted++;
   }
   const disabled = (await query("UPDATE os_templates SET active=FALSE WHERE datacenter='upcloud' AND key <> ALL($1) AND active RETURNING key", [keep])).length;
 
   const zones = parseZones(await call("GET", "/zone"));
+  const wanted = config.upcloud.zones.length ? config.upcloud.zones : zones.map((z) => z.id);
   const active: string[] = [];
   const missing: string[] = [];
-  for (const id of config.upcloud.zones) {
+  for (const id of wanted) {
     const z = zones.find((x) => x.id === id);
     if (!z) { missing.push(id); continue; }
-    const title = `${FLAG[id.slice(0, 2)] ?? "🌍"} ${z.description}`;
+    const title = `${COUNTRIES[ccOfZone(id)]?.flag ?? "🌍"} ${z.description}`;
     await query(
       `INSERT INTO locations (key, title, serid, active, datacenter, dc_ref) VALUES ($1,$2,0,TRUE,'upcloud',$3)
        ON CONFLICT (key) DO UPDATE SET title=EXCLUDED.title, dc_ref=EXCLUDED.dc_ref`,
@@ -96,5 +141,5 @@ export async function seedCatalog(prices: Record<string, number> = parsePrices(p
     );
     active.push(`${title} (${id})`);
   }
-  return { plans: { created, activated, list: plans }, os: { upserted, disabled }, locations: { active, missing } };
+  return { plans: { created, activated, random, list: plans }, os: { upserted: keep.length, disabled }, locations: { active, missing } };
 }

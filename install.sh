@@ -14,7 +14,7 @@ set -uo pipefail
 cd /tmp 2>/dev/null || true
 
 # ───────────────────────────── Settings ─────────────────────────────
-INSTALLER_VERSION="1.6.0"
+INSTALLER_VERSION="1.7.0"
 DEFAULT_REPO="YOUR_GITHUB_USERNAME/vps-bot-next"   # ← replace with your own repo
 APP_USER="vpsbot"
 INSTALL_ROOT="/opt/vps-bot"
@@ -710,14 +710,21 @@ upcloud_setup() {
   app_run "npm run --silent upcloud:discover" || { err "Could not read the account. Check UPCLOUD_TOKEN (and its IP restriction), then run: ${B}vpsbot upcloud${R}"; return 1; }
   echo
   local zones mode
-  prompt zones "Zones to sell (comma separated; see the list above)" "$(env_get UPCLOUD_ZONES || true)" '^([a-z0-9,-]{3,200})?$' "Zone ids like fi-hel1,de-fra1 separated by commas (or leave empty for the default list)."
+  prompt zones "Zones to sell (comma separated; empty = ALL zones above, countries are created automatically)" "$(env_get UPCLOUD_ZONES || true)" '^([a-z0-9,-]{3,200})?$' "Zone ids like fi-hel1,de-fra1 separated by commas (or leave empty for all zones)."
   [[ -n "$zones" ]] && env_put UPCLOUD_ZONES "$zones"
   prompt mode "Root password mode: userdata (bot password via cloud-init) or api (UpCloud generates it)" "$(env_get UPCLOUD_PASSWORD_MODE || true)" '^(userdata|api)?$' "Type userdata or api."
   env_put UPCLOUD_PASSWORD_MODE "${mode:-userdata}"
   chown "$APP_USER":"$APP_USER" "$ENV_FILE"; chmod 600 "$ENV_FILE"
 
-  run_step "Importing the UpCloud catalog (plans, Ubuntu templates, zones)" app_run "npm run --silent upcloud:seed" || return 1
-  info "Plans are created ${B}inactive${R}: set their hourly price in the bot's admin panel ${B}only after${R} the live test below succeeds."
+  local rp=""
+  warn "Random placeholder prices make EVERY purchasable plan visible in the bot right away (scaled by CPU/RAM/disk, ±random). They are NOT UpCloud's real cost."
+  confirm "Assign random placeholder prices to all plans without a price?" n && rp=" -- --random-prices"
+  run_step "Importing the UpCloud catalog (all plans, Linux templates, all zones/countries)" app_run "npm run --silent upcloud:seed${rp}" || return 1
+  if [[ -n "$rp" ]]; then
+    warn "Prices are placeholders: edit them in the bot's admin panel (plans) ${B}before real sales${R}. Existing admin prices are never overwritten."
+  else
+    info "Plans are created ${B}inactive${R}: set their hourly price in the bot's admin panel ${B}only after${R} the live test below succeeds."
+  fi
   warn "The docs say cloud-init templates are normally SSH-key only. The live test proves root password login works; if it does not, try the other password mode (vpsbot upcloud)."
 
   if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then systemctl restart "$SERVICE" && ok "Bot restarted with the new UpCloud settings."; fi

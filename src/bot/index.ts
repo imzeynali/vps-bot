@@ -8,6 +8,7 @@ import { registerBuy } from "./handlers/buy";
 import { registerPremiumEmoji } from "./premiumEmoji";
 import { installPremiumButtons, registerPremiumButtonsAdmin } from "./premiumButtons";
 import { registerBuyCgi } from "./handlers/buyCgi";
+import { registerBuyUpcloud } from "./handlers/buyUpcloud";
 import { registerServices } from "./handlers/services";
 import { registerWallet } from "./handlers/wallet";
 import { registerAdmin } from "./handlers/admin";
@@ -55,6 +56,7 @@ function createBot(): Bot<BotContext> {
   registerUserReport(bot); // گزارش کاربران ← تاپیک پیگیری
   registerAdminPanel(bot); // باید قبل از registerWallet باشد (پیام همگانی)
   registerBuyCgi(bot); // جریان اختصاصی CGI (باید قبل از buy باشد تا dc:cgi را بگیرد)
+  registerBuyUpcloud(bot); // جریان اختصاصی UpCloud (dc:upcloud)
   registerBuy(bot);
   registerServices(bot);
   registerWallet(bot); // شامل message:text و message:photo؛ آخر ثبت شود
