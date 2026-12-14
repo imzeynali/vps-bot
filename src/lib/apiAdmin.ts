@@ -63,6 +63,7 @@ export const FIELDS: Record<string, FieldDef[]> = {
   upcloud: [
     f({ env: "UPCLOUD_TOKEN", label: "توکن API", secret: true, core: true, pattern: SECRET_RE, hint: "توکن Hub (با پیشوند ucat_)", get: () => config.upcloud.token, set: (v) => (config.upcloud.token = v) }),
     f({ env: "UPCLOUD_ZONES", label: "زون‌های فروش", pattern: LIST_RE, hint: "مثل fi-hel1,de-fra1 (خالی = همه‌ی زون‌ها)", get: () => config.upcloud.zones.join(","), set: (v) => (config.upcloud.zones = v.split(",").map((x) => x.trim()).filter(Boolean)) }),
+    f({ env: "UPCLOUD_PLAN_FILTER", label: "فیلتر نام پلن", pattern: /^[A-Za-z0-9^|_.\-()]{1,80}$/, hint: "regex روی نام پلن، مثل ^STARTER- (خالی = همه‌ی پلن‌ها)", get: () => config.upcloud.planFilter, set: (v) => (config.upcloud.planFilter = v) }),
     f({ env: "UPCLOUD_PASSWORD_MODE", label: "حالت رمز root", pattern: /^(userdata|api)$/, hint: "userdata یا api", get: () => config.upcloud.passwordMode, set: (v) => (config.upcloud.passwordMode = v as "api" | "userdata") }),
   ],
   xzone: [

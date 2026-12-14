@@ -145,6 +145,7 @@ CREATE INDEX IF NOT EXISTS idx_services_dc ON services(datacenter);
 ALTER TABLE services     ADD COLUMN IF NOT EXISTS external_id TEXT;                          -- UUID سرور در دیتاسنتر
 ALTER TABLE services     ADD COLUMN IF NOT EXISTS dc_meta JSONB NOT NULL DEFAULT '{}'::jsonb; -- مثلاً port_id/network_id
 ALTER TABLE plans        ADD COLUMN IF NOT EXISTS dc_ref TEXT;                              -- Flavor ID
+ALTER TABLE plans        ADD COLUMN IF NOT EXISTS dc_data JSONB;                            -- داده‌ی مخصوص دیتاسنتر (مثلاً UpCloud: {"zones":[...]})
 ALTER TABLE os_templates ADD COLUMN IF NOT EXISTS dc_ref TEXT;                              -- Image ID
 ALTER TABLE locations    ADD COLUMN IF NOT EXISTS dc_ref TEXT;                              -- نام Region
 

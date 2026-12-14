@@ -16,7 +16,8 @@ const toLoc = (r: { key: string; title: string; dc_ref: string }): FlowLoc => ({
 type Row = Omit<FlowPlan, "hourly" | "monthly"> & { t_hourly: number; t_monthly: number | null };
 const toPlan = (r: Row): FlowPlan => ({ ...r, hourly: r.t_hourly, monthly: r.t_monthly });
 const PLAN_SQL = `SELECT p.*, p.hourly_price AS t_hourly, p.monthly_price AS t_monthly FROM plans p
-   WHERE p.datacenter='upcloud' AND p.active AND p.dc_ref IS NOT NULL AND p.hourly_price > 0 AND p.disk_gb > 0`;
+   WHERE p.datacenter='upcloud' AND p.active AND p.dc_ref IS NOT NULL AND p.hourly_price > 0 AND p.disk_gb > 0
+     AND (p.dc_data->'zones' IS NULL OR p.dc_data->'zones' = 'null'::jsonb OR p.dc_data->'zones' @> to_jsonb($1::text))`; // پلن فقط در زون‌هایی که API اعلام کرده
 
 const adapter: FlowAdapter = {
   id: "upcloud",
@@ -39,11 +40,11 @@ const adapter: FlowAdapter = {
     const r = await queryOne<{ key: string; title: string; dc_ref: string }>("SELECT key, title, dc_ref FROM locations WHERE key=$1 AND datacenter='upcloud' AND active AND dc_ref IS NOT NULL", [key]);
     return r ? toLoc(r) : null;
   },
-  async plans() {
-    return (await query<Row>(`${PLAN_SQL} ORDER BY p.ram_mb, p.cpu, p.disk_gb, p.name`)).map(toPlan);
+  async plans(loc) {
+    return (await query<Row>(`${PLAN_SQL} ORDER BY p.ram_mb, p.cpu, p.disk_gb, p.name`, [loc.dc_ref])).map(toPlan);
   },
-  async plan(id) {
-    const p = await queryOne<Row>(`${PLAN_SQL} AND p.id=$1`, [id]);
+  async plan(id, loc) {
+    const p = await queryOne<Row>(`${PLAN_SQL} AND p.id=$2`, [loc.dc_ref, id]);
     return p ? toPlan(p) : null;
   },
   async oses(_loc, plan): Promise<FlowOs[]> {

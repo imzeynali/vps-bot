@@ -53,7 +53,18 @@ export function ccOfCode(code: string): string | null {
 }
 /** کلید لوکیشن (cgi_lv2) ← کد کشور */
 export const ccOfKey = (key: string): string | null => ccOfCode(key.replace(/^cgi_/, ""));
-export const metaOf = (cc: string | null): CountryMeta => (cc ? COUNTRIES[cc] ?? UNKNOWN_COUNTRY : UNKNOWN_COUNTRY);
+/** پرچم از کد ISO دو‌حرفی (ro ← 🇷🇴) */
+export const flagOf = (cc: string): string => String.fromCodePoint(...[...cc.toUpperCase()].map((c) => 0x1f1a5 + c.charCodeAt(0)));
+/** کشور: جدول بالا؛ برای هر کد ISO دیگر پرچم و نام فارسی خودکار (Intl) ساخته می‌شود؛ ناشناخته = «سایر» */
+export function metaOf(cc: string | null): CountryMeta {
+  if (!cc) return UNKNOWN_COUNTRY;
+  const known = COUNTRIES[cc];
+  if (known) return known;
+  if (!/^[a-z]{2}$/.test(cc) || cc === "xx") return UNKNOWN_COUNTRY;
+  let fa = cc.toUpperCase();
+  try { fa = new Intl.DisplayNames(["fa"], { type: "region" }).of(cc.toUpperCase()) ?? fa; } catch { /* ICU ندارد */ }
+  return { flag: flagOf(cc), fa, city: "" };
+}
 
 /** مقدار نگاشت «ریجن[:شهر]» ← { region, city } */
 export function splitMapValue(v: string): { region: string; city?: string } {
@@ -113,4 +124,16 @@ export function osKeyOf(image: string, prefix = "cg"): string {
   let h = 0;
   for (const ch of image) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return `${prefix}_${slug.slice(0, 16)}_${h.toString(36).slice(0, 4)}`.slice(0, 24);
+}
+
+// ───────── برچسب و خانواده‌ی سیستم‌عامل از «نام» (تمپلیت/ایمیج دیتاسنترهایی که UUID/نام آزاد دارند) ─────────
+/** «Ubuntu Server 24.04 LTS (Noble Numbat)» ← «Ubuntu 24.04 LTS» */
+export function prettyLabel(title: string): string {
+  return title.replace(/\([^)]*\)/g, " ").replace(/\bserver\b/gi, " ").replace(/\s+/g, " ").trim();
+}
+/** خانواده‌ی OS از برچسب: id یکی از FAMILIES، یا other، یا "" (غیرقابل فروش) */
+export function familyOfLabel(label: string): string {
+  const l = label.toLowerCase();
+  for (const f of ["ubuntu", "debian", "alma", "rocky", "centos", "fedora"]) if (l.startsWith(f)) return f;
+  return OTHER_RE.test(label) ? "other" : "";
 }

@@ -27,6 +27,7 @@ async function main() {
     tpl("T-W", "Windows Server 2022", 50), tpl("T-RHEL", "Red Hat Enterprise Linux 9", 10),
   ];
   const ZONES = [["fi-hel1", "Helsinki #1"], ["fi-hel2", "Helsinki #2"], ["nl-ams1", "Amsterdam #1"], ["uk-lon1", "London #1"], ["us-nyc1", "New York #1"], ["us-chi1", "Chicago #1"], ["de-fra1", "Frankfurt #1"], ["au-syd1", "Sydney #1"], ["dk-cph1", "Copenhagen #1"]];
+  let restrictZones = false; // آزمون زون‌های هر پلن: STARTER-1xCPU-2GB فقط در fi-hel1
   const send = (res: http.ServerResponse, code: number, o?: unknown) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(o === undefined ? "" : JSON.stringify(o)); };
   const srv = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -38,7 +39,7 @@ async function main() {
       const p = u.pathname.replace(/^\/1\.3/, "");
       if (p === "/account") return send(res, 200, { account: { credits: 10000, username: "me" } });
       if (p === "/zone") return send(res, 200, { zones: { zone: [...ZONES.map(([id, description]) => ({ id, description, public: "yes" })), { id: "x-private", description: "Private", public: "no" }] } });
-      if (p === "/plan") return send(res, 200, { plans: { plan: PLANS } });
+      if (p === "/plan") return send(res, 200, { plans: { plan: PLANS.map((x) => (restrictZones && x.name === "STARTER-1xCPU-2GB" ? { ...x, zones: { zone: ["fi-hel1"] } } : x)) } });
       if (p === "/storage/template") return send(res, 200, { storages: { storage: TEMPLATES } });
       if (p === "/server" && req.method === "POST") {
         creates.push(body.server);
@@ -260,6 +261,42 @@ async function main() {
     const c = creates[1];
     assert.deepEqual([c.zone, c.plan, c.storage_devices.storage_device[0].size, c.storage_devices.storage_device[0].tier], ["fi-hel2", "STARTER-1xCPU-1GB", 10, "standard"]);
     assert.match((await queryOne<any>("SELECT dc_meta FROM services ORDER BY id DESC LIMIT 1"))!.dc_meta.label, /^up-901-usr-[0-9a-f]{4}$/);
+  });
+
+  t("زون‌های هر پلن: پلنی که API فقط در fi-hel1 اعلام کرده در هلند نمایش داده نمی‌شود و خریدش در هلند رد می‌شود", async () => {
+    restrictZones = true;
+    await seedCatalog({ prices: {} });
+    const pid = (await planRow("STARTER-1xCPU-2GB")).id;
+    assert.deepEqual((await planRow("STARTER-1xCPU-2GB")).dc_data, { zones: ["fi-hel1"] });
+    await cb("uc:p:up_fi-hel1:0:0");
+    assert.ok(plain().includes("20 سرور فعال") && rb().some((b) => b.data === `uc:o:up_fi-hel1:${pid}`));
+    await cb("uc:p:up_nl-ams1:0:0");
+    assert.ok(plain().includes("19 سرور فعال") && !rb().some((b) => b.data.endsWith(`:${pid}`)));
+    await cb(`uc:o:up_nl-ams1:${pid}`);
+    assert.equal(toast(), "انتخاب نامعتبر");
+    await cb(`uc:o:up_fi-hel1:${pid}`);
+    assert.ok(plain().includes("پلن انتخابی: STARTER-1xCPU-2GB (1-2)"));
+    restrictZones = false;
+    await seedCatalog({ prices: {} }); // بدون محدودیت ← دوباره در همه‌ی زون‌ها
+    assert.deepEqual((await planRow("STARTER-1xCPU-2GB")).dc_data, { zones: null });
+  });
+
+  t("فیلتر نام پلن (^STARTER-): فقط STARTERها وارد/فعال می‌ماند، بقیه از منو برداشته می‌شوند ولی ردیف‌شان می‌ماند", async () => {
+    const r = await seedCatalog({ prices: {}, planFilter: "^STARTER-" });
+    assert.deepEqual([r.plans.list.length, r.plans.filteredOut, r.plans.deactivated], [2, 18, 18]);
+    assert.deepEqual((await query<any>("SELECT name FROM plans WHERE datacenter='upcloud' AND active ORDER BY name")).map((p) => p.name), ["STARTER-1xCPU-1GB", "STARTER-1xCPU-2GB"]);
+    assert.equal(await planCount(), 20); // ردیف‌ها حذف نشد (سرویس‌های موجود)
+    await cb("uc:p:up_nl-ams1:0:0");
+    assert.ok(plain().includes("2 سرور فعال") && (html().match(/🛒 خرید /g) ?? []).length === 2 && !html().includes("صفحه "));
+    assert.deepEqual(rb().filter((b) => b.text.startsWith("🛒")).map((b) => b.text.split(" ")[2]), ["STARTER-1xCPU-1GB", "STARTER-1xCPU-2GB"]);
+    // سرویس‌های قبلی روی پلن غیر STARTER دست‌نخورده‌اند
+    assert.ok((await query<any>("SELECT count(*)::int AS n FROM services"))[0].n >= 2);
+    // فیلتر با حروف کوچک هم کار می‌کند؛ regex نامعتبر و فیلتر بدون نتیجه خطای واضح می‌دهند
+    assert.equal((await seedCatalog({ prices: {}, planFilter: "^starter-1xcpu-1gb$" })).plans.list.length, 1);
+    await assert.rejects(() => seedCatalog({ prices: {}, planFilter: "(" }), /regex معتبر نیست/);
+    await assert.rejects(() => seedCatalog({ prices: {}, planFilter: "^NOPE-" }), /هیچ پلنی با فیلتر/);
+    await seedCatalog({ prices: {}, planFilter: "" }); // خالی = همه
+    assert.equal((await query<any>("SELECT count(*)::int AS n FROM plans WHERE datacenter='upcloud' AND active"))[0].n, 20);
   });
 
   let failed = 0;

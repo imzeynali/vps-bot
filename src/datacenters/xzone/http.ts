@@ -139,6 +139,9 @@ export function osKeyRegex(key: string): RegExp {
   return new RegExp(`${m[1]}[^0-9]*${m[2]!.replace(".", "\\.")}`, "i");
 }
 export function pickImage(list: Json[], key: string): Json | null {
+  // ابتدا نام دقیق ایمیج (بدون حساسیت به حروف)؛ بعد کلید الگوی قدیمی مثل ubuntu-24.04
+  const exact = list.find((i) => String(i.name ?? "").toLowerCase() === key.toLowerCase() && i.orderable !== false);
+  if (exact) return exact;
   const re = osKeyRegex(key);
   return list.find((i) => re.test(String(i.name ?? "")) && !/desktop|gpu|nvidia|cuda|minimal|windows/i.test(String(i.name)) && i.orderable !== false) ?? null;
 }

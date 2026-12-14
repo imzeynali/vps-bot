@@ -14,7 +14,7 @@ set -uo pipefail
 cd /tmp 2>/dev/null || true
 
 # ───────────────────────────── Settings ─────────────────────────────
-INSTALLER_VERSION="1.7.0"
+INSTALLER_VERSION="1.9.0"
 DEFAULT_REPO="YOUR_GITHUB_USERNAME/vps-bot-next"   # ← replace with your own repo
 APP_USER="vpsbot"
 INSTALL_ROOT="/opt/vps-bot"
@@ -712,6 +712,11 @@ upcloud_setup() {
   local zones mode
   prompt zones "Zones to sell (comma separated; empty = ALL zones above, countries are created automatically)" "$(env_get UPCLOUD_ZONES || true)" '^([a-z0-9,-]{3,200})?$' "Zone ids like fi-hel1,de-fra1 separated by commas (or leave empty for all zones)."
   [[ -n "$zones" ]] && env_put UPCLOUD_ZONES "$zones"
+  local pf pfdef='^STARTER-'
+  if grep -q '^UPCLOUD_PLAN_FILTER=' "$ENV_FILE" 2>/dev/null; then pfdef="$(env_get UPCLOUD_PLAN_FILTER)"; [[ -z "$pfdef" ]] && pfdef="-"; fi
+  prompt pf "Plan name filter (regex). Default ^STARTER- = only STARTER plans, '-' = ALL plans" "$pfdef" '^(-|[A-Za-z0-9^|_.()-]{1,80})$' "A regex like ^STARTER- or ^(STARTER|PREMIUM)-, or - for all plans."
+  [[ "$pf" == "-" ]] && pf=""
+  env_put UPCLOUD_PLAN_FILTER "$pf"
   prompt mode "Root password mode: userdata (bot password via cloud-init) or api (UpCloud generates it)" "$(env_get UPCLOUD_PASSWORD_MODE || true)" '^(userdata|api)?$' "Type userdata or api."
   env_put UPCLOUD_PASSWORD_MODE "${mode:-userdata}"
   chown "$APP_USER":"$APP_USER" "$ENV_FILE"; chmod 600 "$ENV_FILE"
@@ -800,8 +805,15 @@ xzone_setup() {
   [[ -n "$locs" ]] && env_put XZ_LOCATIONS "$locs"
   chown "$APP_USER":"$APP_USER" "$ENV_FILE"; chmod 600 "$ENV_FILE"
 
-  run_step "Importing the X-Zone catalog (plans, Ubuntu images, locations)" app_run "npm run --silent xzone:seed" || return 1
-  info "Plans are created ${B}inactive${R}: set their hourly price in the bot's admin panel ${B}only after${R} the live test below succeeds."
+  local rp=""
+  warn "Random placeholder prices make EVERY purchasable plan visible in the bot right away (scaled by CPU/RAM/disk, ±random). They are NOT X-Zone's real cost."
+  confirm "Assign random placeholder prices to all plans without a price?" n && rp=" -- --random-prices"
+  run_step "Importing the X-Zone catalog (all VPS plans, Linux images, countries/locations)" app_run "npm run --silent xzone:seed${rp}" || return 1
+  if [[ -n "$rp" ]]; then
+    warn "Prices are placeholders: edit them in the bot's admin panel (plans) ${B}before real sales${R}. Existing admin prices are never overwritten."
+  else
+    info "Plans are created ${B}inactive${R}: set their hourly price in the bot's admin panel ${B}only after${R} the live test below succeeds."
+  fi
   warn "Hourly servers are paid from your X-Zone credit balance: keep it topped up, and note the order limit (30 per 15 min) and API limit (1000 requests/hour per key)."
 
   if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then systemctl restart "$SERVICE" && ok "Bot restarted with the new X-Zone settings."; fi

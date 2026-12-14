@@ -29,12 +29,15 @@ export function parsePrices(s: string | undefined): Record<string, number> {
 }
 
 type Json = Record<string, any>;
-export interface PlanInfo { name: string; cores: number; ramMb: number; diskGb: number; tier: string }
+export interface PlanInfo { name: string; cores: number; ramMb: number; diskGb: number; tier: string; zones?: string[] }
 /** پلن‌های عادی از GET /plan (مقادیر عددی در UpCloud رشته هستند) */
 export function parsePlans(j: Json): PlanInfo[] {
   return listIn(j, "plans", "plan")
     .filter((p) => p.name && !/^gpu|custom/i.test(String(p.name)))
-    .map((p) => ({ name: String(p.name), cores: Number(p.core_number) || 0, ramMb: Number(p.memory_amount) || 0, diskGb: Number(p.storage_size) || 0, tier: String(p.storage_tier ?? "") }))
+    .map((p): PlanInfo => {
+      const zones = listIn({ x: p.zones }, "x", "zone").map(String); // پلن فقط در این زون‌ها فروخته می‌شود (خالی = نامشخص)
+      return { name: String(p.name), cores: Number(p.core_number) || 0, ramMb: Number(p.memory_amount) || 0, diskGb: Number(p.storage_size) || 0, tier: String(p.storage_tier ?? ""), ...(zones.length ? { zones } : {}) };
+    })
     .filter((p) => p.cores > 0 && p.ramMb > 0 && p.diskGb > 0);
 }
 
@@ -82,9 +85,9 @@ export function parseTemplates(j: Json, mode: "userdata" | "api" = config.upclou
 const LEGACY_KEYS: Array<[RegExp, string]> = [[/^ubuntu 20\.04 lts$/i, "up_ubuntu_2004"], [/^ubuntu 22\.04 lts$/i, "up_ubuntu_2204"], [/^ubuntu 24\.04 lts$/i, "up_ubuntu_2404"]];
 const osKey = (t: TemplateInfo) => LEGACY_KEYS.find(([re]) => re.test(t.label))?.[1] ?? osKeyOf(t.label, "up");
 
-export interface SeedOpts { prices?: Record<string, number>; randomPrices?: boolean; rnd?: () => number }
+export interface SeedOpts { prices?: Record<string, number>; randomPrices?: boolean; rnd?: () => number; planFilter?: string }
 export interface SeedResult {
-  plans: { created: number; activated: number; random: number; list: PlanInfo[] };
+  plans: { created: number; activated: number; random: number; list: PlanInfo[]; filteredOut: number; deactivated: number };
   os: { upserted: number; disabled: number };
   locations: { active: string[]; missing: string[] };
 }
@@ -92,10 +95,21 @@ export interface SeedResult {
 export async function seedCatalog(opts: SeedOpts = {}): Promise<SeedResult> {
   const prices = opts.prices ?? parsePrices(process.env.UPCLOUD_PRICES);
   const randomPrices = opts.randomPrices ?? process.env.UPCLOUD_RANDOM_PRICES === "1";
-  const plans = parsePlans(await call("GET", "/plan"));
+  const allPlans = parsePlans(await call("GET", "/plan"));
+  // فیلتر نام پلن (مثلاً ^STARTER-): فقط پلن‌های مطابق وارد می‌شوند
+  const filterSrc = (opts.planFilter ?? config.upcloud.planFilter).trim();
+  let filterRe: RegExp | null = null;
+  if (filterSrc) {
+    try { filterRe = new RegExp(filterSrc, "i"); } catch { throw new Error(`UPCLOUD_PLAN_FILTER یک regex معتبر نیست: ${filterSrc}`); }
+  }
+  const plans = filterRe ? allPlans.filter((p) => filterRe!.test(p.name)) : allPlans;
+  if (filterRe && plans.length === 0) throw new Error(`هیچ پلنی با فیلتر «${filterSrc}» پیدا نشد (${allPlans.length} پلن در حساب)`);
+  // پلن‌های قبلاً واردشده که دیگر در فیلتر نیستند از منو برداشته می‌شوند (ردیف‌شان برای سرویس‌های موجود می‌ماند)
+  // (علامت off در dc_data: برداشتنِ ما، نه ادمین ← با برداشتن فیلتر همان‌ها دوباره فعال می‌شوند)
+  const deactivated = (await query("UPDATE plans SET active=FALSE, dc_data = COALESCE(dc_data,'{}'::jsonb) || '{\"off\":true}'::jsonb WHERE datacenter='upcloud' AND active AND NOT (dc_ref = ANY($1)) RETURNING id", [plans.map((p) => p.name)])).length;
   let created = 0, activated = 0, random = 0;
   for (const p of plans) {
-    let row = await queryOne<{ id: number; hourly_price: number }>("SELECT id, hourly_price FROM plans WHERE datacenter='upcloud' AND dc_ref=$1", [p.name]);
+    let row = await queryOne<{ id: number; hourly_price: number; off?: boolean }>("SELECT id, hourly_price, (dc_data->>'off') = 'true' AS off FROM plans WHERE datacenter='upcloud' AND dc_ref=$1", [p.name]);
     if (!row) {
       row = (await queryOne<{ id: number; hourly_price: number }>(
         `INSERT INTO plans (name, cpu, ram_gb, ram_mb, disk_gb, hourly_price, active, datacenter, dc_ref)
@@ -104,6 +118,8 @@ export async function seedCatalog(opts: SeedOpts = {}): Promise<SeedResult> {
       ))!;
       created++;
     }
+    // زون‌های پلن را به‌روز کن و علامت off را بردار؛ اگر قبلاً فقط به‌خاطر فیلتر برداشته شده بود و قیمت دارد دوباره فعالش کن
+    await query("UPDATE plans SET dc_data = (COALESCE(dc_data,'{}'::jsonb) - 'off') || $2::jsonb, active = (active OR ($3 AND hourly_price > 0)) WHERE id=$1", [row.id, JSON.stringify({ zones: p.zones ?? null }), row.off === true]);
     if (row.hourly_price !== 0) continue; // قیمت ثبت‌شده (ادمین) هرگز بازنویسی نمی‌شود
     const explicit = prices[p.name];
     const price = explicit ?? (randomPrices ? randomPrice(p, opts.rnd) : 0);
@@ -141,5 +157,5 @@ export async function seedCatalog(opts: SeedOpts = {}): Promise<SeedResult> {
     );
     active.push(`${title} (${id})`);
   }
-  return { plans: { created, activated, random, list: plans }, os: { upserted: keep.length, disabled }, locations: { active, missing } };
+  return { plans: { created, activated, random, list: plans, filteredOut: allPlans.length - plans.length, deactivated }, os: { upserted: keep.length, disabled }, locations: { active, missing } };
 }

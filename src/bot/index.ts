@@ -9,6 +9,7 @@ import { registerPremiumEmoji } from "./premiumEmoji";
 import { installPremiumButtons, registerPremiumButtonsAdmin } from "./premiumButtons";
 import { registerBuyCgi } from "./handlers/buyCgi";
 import { registerBuyUpcloud } from "./handlers/buyUpcloud";
+import { registerBuyXzone } from "./handlers/buyXzone";
 import { registerServices } from "./handlers/services";
 import { registerWallet } from "./handlers/wallet";
 import { registerAdmin } from "./handlers/admin";
@@ -57,6 +58,7 @@ function createBot(): Bot<BotContext> {
   registerAdminPanel(bot); // باید قبل از registerWallet باشد (پیام همگانی)
   registerBuyCgi(bot); // جریان اختصاصی CGI (باید قبل از buy باشد تا dc:cgi را بگیرد)
   registerBuyUpcloud(bot); // جریان اختصاصی UpCloud (dc:upcloud)
+  registerBuyXzone(bot); // جریان اختصاصی X-ZoneServers (dc:xzone)
   registerBuy(bot);
   registerServices(bot);
   registerWallet(bot); // شامل message:text و message:photo؛ آخر ثبت شود

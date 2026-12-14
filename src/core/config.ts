@@ -93,6 +93,8 @@ const baseConfig = {
     /** userdata: پسورد ربات با cloud-init (user_data) ثبت می‌شود؛ api: پسورد ساخته‌شده‌ی UpCloud از پاسخ ساخت خوانده می‌شود */
     passwordMode: (process.env.UPCLOUD_PASSWORD_MODE === "api" ? "api" : "userdata") as "api" | "userdata",
     tier: (process.env.UPCLOUD_TIER || "maxiops").trim(),
+    /** فقط پلن‌هایی که نامشان با این regex (بدون حساسیت به حروف) جور باشد وارد می‌شود؛ خالی = همه. مثال: ^STARTER- */
+    planFilter: (process.env.UPCLOUD_PLAN_FILTER ?? "").trim(),
     timeoutMs: num(process.env.UPCLOUD_TIMEOUT_MS, 30000),
     buildTimeoutMs: num(process.env.UPCLOUD_BUILD_TIMEOUT_MS, 360000),
     pollMs: num(process.env.UPCLOUD_POLL_MS, 4000),
