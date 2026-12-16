@@ -35,3 +35,11 @@ export const virtualizorDatacenter: DatacenterProvider = {
     return vps ? { vpsId: vps.vpsid, ip: vps.ips[0] ?? null } : null;
   },
 };
+
+/**
+ * دیتاسنترهای ایرانی که روی همین پنل Virtualizor سوار هستند (هرکدام کاتالوگ جدا: لوکیشن/OS/پلن با datacenter=<id>).
+ * عملیات (ساخت/روشن/خاموش/ریبیلد/حذف) همان منطق Virtualizor است؛ فقط شناسه و عنوان فرق دارد.
+ */
+export function makeVirtualizorBackedDatacenter(id: string, title: string): DatacenterProvider {
+  return { ...virtualizorDatacenter, id, title };
+}

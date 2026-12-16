@@ -1,19 +1,25 @@
 import { InlineKeyboard } from "grammy";
 import { config } from "@/lib/config";
 
-/** اگر userId ادمین باشد، دکمه «پنل مدیریت» هم اضافه می‌شود */
+/**
+ * منوی اصلی (چیدمان راست‌به‌چپ: اولین دکمه‌ی هر ردیف سمت راست است):
+ *   [سرویس‌های من | خرید سرور جدید]
+ *   [حساب کاربری]
+ *   [تیکت پشتیبانی]
+ *   [قوانین]
+ * «شارژ حساب» و «درآمدزایی» از صفحه‌ی «حساب کاربری» در دسترس‌اند.
+ * اگر userId ادمین باشد، دکمه‌ی «پنل مدیریت» هم اضافه می‌شود.
+ */
 export function mainMenu(userId?: number) {
   const kb = new InlineKeyboard()
-    .text("🛒 خرید سرویس", "buy")
-    .text("📦 سرویس‌های من", "services")
+    .text("🛍 سرویس های من", "services")
+    .text("🛒 خرید سرور جدید", "buy")
     .row()
     .text("👤 حساب کاربری", "account")
-    .text("💳 شارژ حساب", "topup")
     .row()
-    .text("🆘 تماس با پشتیبانی", "support")
-    .text("📜 شرایط و ضوابط", "terms")
+    .text("🎫 تیکت پشتیبانی", "support")
     .row()
-    .text("💰 درآمدزایی", "referral");
+    .text("📜 قوانین", "terms");
   if (userId !== undefined && config.admins.includes(userId)) kb.row().text("🛠 پنل مدیریت", "admin");
   return kb;
 }

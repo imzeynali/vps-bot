@@ -10,6 +10,7 @@ import { installPremiumButtons, registerPremiumButtonsAdmin } from "./premiumBut
 import { registerBuyCgi } from "./handlers/buyCgi";
 import { registerBuyUpcloud } from "./handlers/buyUpcloud";
 import { registerBuyXzone } from "./handlers/buyXzone";
+import { registerBuyIran } from "./handlers/buyIran";
 import { registerServices } from "./handlers/services";
 import { registerWallet } from "./handlers/wallet";
 import { registerAdmin } from "./handlers/admin";
@@ -59,6 +60,7 @@ function createBot(): Bot<BotContext> {
   registerBuyCgi(bot); // جریان اختصاصی CGI (باید قبل از buy باشد تا dc:cgi را بگیرد)
   registerBuyUpcloud(bot); // جریان اختصاصی UpCloud (dc:upcloud)
   registerBuyXzone(bot); // جریان اختصاصی X-ZoneServers (dc:xzone)
+  registerBuyIran(bot); // Pishgaman / Respina / Fanava (dc:pishgaman, dc:respina, dc:fanava)
   registerBuy(bot);
   registerServices(bot);
   registerWallet(bot); // شامل message:text و message:photo؛ آخر ثبت شود

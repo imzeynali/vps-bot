@@ -3,7 +3,7 @@ import type { BotContext } from "../context";
 import { query } from "@/lib/db";
 import { setState } from "@/lib/state";
 import { mainMenu } from "../keyboards";
-import { show, uid } from "../helpers";
+import { esc, show, uid } from "../helpers";
 
 export function registerStart(bot: Bot<BotContext>) {
   bot.command("start", async (ctx) => {
@@ -21,7 +21,8 @@ export function registerStart(bot: Bot<BotContext>) {
       }
     }
 
-    await ctx.reply("👋 به ربات فروش سرور مجازی ایران خوش آمدید.\nپرداخت به‌صورت <b>ساعتی</b> است.", {
+    const name = esc(ctx.from?.first_name?.trim() || "کاربر");
+    await ctx.reply(`سلام ${name} عزیز! 👋\nبه ربات فروش سرور مجازی خوش آمدید.\n\nجهت ادامه کار با ربات از گزینه ها زیر استفاده کنید.`, {
       parse_mode: "HTML",
       reply_markup: mainMenu(id),
     });
@@ -29,6 +30,6 @@ export function registerStart(bot: Bot<BotContext>) {
 
   bot.callbackQuery("home", async (ctx) => {
     await setState(uid(ctx), null);
-    await show(ctx, "🏠 منوی اصلی:", mainMenu(uid(ctx)));
+    await show(ctx, "منوی اصلی", mainMenu(uid(ctx)));
   });
 }

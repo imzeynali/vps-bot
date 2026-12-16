@@ -72,6 +72,8 @@ export const FIELDS: Record<string, FieldDef[]> = {
     f({ env: "XZ_SIGNING_SECRET", label: "Signing secret", secret: true, core: true, pattern: /^[0-9a-fA-F]{64}$/, hint: "۶۴ کاراکتر hex از reseller portal ← API Settings (غیر از کلید rsk_)", get: () => config.xzone.signingSecret, set: (v) => (config.xzone.signingSecret = v) }),
   ],
 };
+// دیتاسنترهای ایرانیِ سوار بر همان پنل Virtualizor: همان فیلدهای اتصال
+for (const id of ["pishgaman", "respina", "fanava"]) FIELDS[id] = FIELDS.virtualizor!;
 
 /** برای تست‌ها: تعریف فیلدهای یک دیتاسنتر دلخواه */
 export const defineFields = (dcId: string, fields: FieldDef[]) => { FIELDS[dcId] = fields; };

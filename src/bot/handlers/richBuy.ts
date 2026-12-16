@@ -39,9 +39,13 @@ export interface FlowAdapter {
   country(cc: string): { flag: string; fa: string };
   countryOrder: string[];
   /** پاراگراف زیر جدول (مثلاً سرعت پورت) */
-  footer?: () => string | null;
+  footer?: () => string | null | Promise<string | null>;
   /** ستون «پلن» در جدول و برچسب دکمه‌ی خرید (وقتی چند پلن مشخصات یکسان دارند) */
   named?: boolean;
+  /** true = مرحله‌ی انتخاب کشور/لوکیشن حذف می‌شود و ورود از منوی دیتاسنترها مستقیم به «انتخاب سرور» می‌رود (وقتی دیتاسنتر یک لوکیشن دارد) */
+  direct?: boolean;
+  /** جدول اختصاصی سرورها (به‌جای ستون‌های پیش‌فرض): سرستون، خانه‌های هر پلن و متن دکمه‌ی خرید */
+  table?: { head: string[]; cells(p: FlowPlan): string[]; buyLabel(p: FlowPlan): string };
   purchaseMeta(label: string): { bandwidth?: number; label: string; network?: string };
 }
 
@@ -114,6 +118,10 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
     const dc = getDatacenter(A.id);
     if (!dc || !(await isEnabled(dc.id))) return alert(ctx, "دیتاسنتر نامعتبر");
     if (!(await isPurchasable(dc))) return alert(ctx, `دیتاسنتر ${A.title} به‌زودی فعال می‌شود.`);
+    if (A.direct) {
+      const locs = await A.locations();
+      if (locs.length === 1) return showPlans(ctx, locs[0]!.key, 0, 0, 0); // مستقیم ← انتخاب سرور
+    }
     await showCountries(ctx);
   });
   bot.callbackQuery(`${P}:cl`, (ctx) => showCountries(ctx));
@@ -162,6 +170,11 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
     ];
     if (rows.length === 0) blocks.push({ t: "p", html: "هیچ سروری با این فیلتر پیدا نشد؛ فیلترها را ریست کنید." });
     rows.slice(pg * PAGE, (pg + 1) * PAGE).forEach((p, i) => {
+      if (A.table) {
+        blocks.push({ t: "table", ...(i === 0 ? { head: A.table.head } : {}), rows: [A.table.cells(p)] });
+        blocks.push({ t: "btns", btns: [btn(A.table.buyLabel(p), `${P}:o:${loc.key}:${p.id}`, "success")] });
+        return;
+      }
       const cells = [`${p.disk_gb}GB SSD`, `${p.ram_gb}GB`, `${p.cpu} هسته`, `${fmt(monthlyOf(p))} ت`];
       blocks.push({ t: "table", ...(i === 0 ? { head: A.named ? ["پلن", "هارد", "رم", "هسته", "قیمت ماهانه"] : ["هارد", "رم", "هسته", "قیمت ماهانه"] } : {}), rows: [A.named ? [p.name, ...cells] : cells] });
       const label = A.named ? `🛒 خرید ${p.name} (${fmt(monthlyOf(p))} ت)` : `🛒 خرید پلن ${p.cpu}C - ${p.ram_gb}GB (${fmt(monthlyOf(p))} ت)`;
@@ -171,9 +184,9 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
       blocks.push({ t: "p", html: `صفحه ${pg + 1} از ${pages} (${rows.length} سرور)` });
       blocks.push({ t: "btns", btns: [...(pg > 0 ? [btn("◀️ قبلی", `${P}:p:${loc.key}:${cores}:${ram}:${pg - 1}`)] : []), ...(pg < pages - 1 ? [btn("بعدی ▶️", `${P}:p:${loc.key}:${cores}:${ram}:${pg + 1}`)] : [])] });
     }
-    const foot = A.footer?.();
+    const foot = await A.footer?.();
     if (foot) blocks.push({ t: "p", html: foot });
-    blocks.push({ t: "btns", btns: [btn("🔄 ریست فیلترها", `${P}:p:${loc.key}:0:0`), btn("🌍 تغییر لوکیشن / کشور", `${P}:cl`)] });
+    blocks.push({ t: "btns", btns: [btn("🔄 ریست فیلترها", `${P}:p:${loc.key}:0:0`), ...(A.direct ? [] : [btn("🌍 تغییر لوکیشن / کشور", `${P}:cl`)])] });
     await showRich(ctx, blocks, { kb: backDc() });
   }
   bot.callbackQuery(re("p:([\\w-]+):(\\d+):(\\d+)(?::(\\d+))?"), (ctx) => showPlans(ctx, ctx.match[1]!, Number(ctx.match[2]), Number(ctx.match[3]), Number(ctx.match[4] ?? 0)));

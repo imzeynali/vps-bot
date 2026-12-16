@@ -5,7 +5,7 @@
  * (راهنمای کامل: docs/ARCHITECTURE.md)
  */
 import { registerDatacenter } from "./registry";
-import { virtualizorDatacenter } from "./virtualizor";
+import { makeVirtualizorBackedDatacenter, virtualizorDatacenter } from "./virtualizor";
 import { cgiDatacenter } from "./cgi";
 import { h3cDatacenter } from "./h3c";
 import { virtuaDatacenter } from "./virtua";
@@ -22,6 +22,9 @@ if (!g.__dcRegistered) {
   registerDatacenter(virtuaDatacenter); // 🌍 بین‌الملل (Virtua.Cloud)
   registerDatacenter(upcloudDatacenter); // 🌍 بین‌الملل (UpCloud)
   registerDatacenter(xzoneDatacenter); // 🌍 بین‌الملل (X-ZoneServers)
+  registerDatacenter(makeVirtualizorBackedDatacenter("pishgaman", "Pishgaman")); // 🇮🇷 پیشگامان
+  registerDatacenter(makeVirtualizorBackedDatacenter("respina", "Respina")); // 🇮🇷 رسپینا
+  registerDatacenter(makeVirtualizorBackedDatacenter("fanava", "Fanava")); // 🇮🇷 فن‌آوا
 }
 
 export * from "./registry";

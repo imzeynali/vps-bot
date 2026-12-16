@@ -13,6 +13,7 @@
     "virt:discover": "tsx --env-file=.env.local scripts/virt-discover.ts",
     "test:admin": "tsx --env-file=.env.local test/admin-ui.ts",
     "test:dc": "tsx --env-file=.env.local test/datacenters.ts",
+    "iran:seed": "tsx --env-file=.env.local scripts/iran-seed.ts",
     "cgi:seed": "tsx --env-file=.env.local scripts/cgi-seed.ts",
     "cgi:regions": "tsx --env-file=.env.local scripts/cgi-regions.ts",
     "cgi:smoke": "tsx --env-file=.env.local scripts/cgi-smoke.ts",

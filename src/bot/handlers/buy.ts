@@ -11,7 +11,10 @@ import { backKb } from "../keyboards";
 import { getSettings } from "@/lib/settings";
 import { codes, payerInfo, report, stamp } from "@/lib/adminGroup";
 import { locButton, withPremiumFallback } from "../premiumEmoji";
-import { getDatacenter, isEnabled, isPurchasable, listDatacenters } from "@/datacenters";
+import { getDatacenter, isEnabled, isPurchasable } from "@/datacenters";
+
+/** ترتیب نمایش دیتاسنترها در منوی خرید (دیتاسنترهای دیگر فقط برای سرویس‌های موجود کار می‌کنند و در منو نیستند) */
+export const MENU_DATACENTERS = ["cgi", "upcloud", "xzone", "pishgaman", "respina", "fanava"];
 
 interface Loc {
   key: string;
@@ -31,31 +34,23 @@ const getOs = (key: string) =>
 
 // مراحل: لوکیشن ← سیستم‌عامل ← (بررسی موجودی) ← پلن ← تأیید و ساخت
 export function registerBuy(bot: Bot<BotContext>) {
-  bot.callbackQuery("buy", async (ctx) => {
-    // ایران: لوکیشن‌های دیتاسنتر Virtualizor؛ بین‌الملل: انتخاب دیتاسنتر (هرکدام مستقل)
-    const allLocs: Loc[] = [];
-    for (const dc of listDatacenters("ir")) {
-      if (!(await isEnabled(dc.id))) continue;
-      allLocs.push(...(await query<Loc>("SELECT key, title, datacenter FROM locations WHERE active AND datacenter=$1 ORDER BY key", [dc.id])));
-    }
-    let hasIntl = false;
-    for (const dc of listDatacenters("intl")) if (await isEnabled(dc.id)) hasIntl = true;
-    await withPremiumFallback(ctx.api as never, async (emojiId) => {
-      const kb = new InlineKeyboard();
-      for (const l of allLocs) locButton(kb, l.title, `loc:${l.key}`, emojiId).row();
-      if (hasIntl) kb.text("🌍 بین‌الملل", "intl").row();
-      kb.text("🔙 منوی اصلی", "home");
-      await show(ctx, "🌍 <b>لوکیشن سرور را انتخاب کنید:</b>", kb);
-    });
-  });
-
-  // ── بین‌الملل: انتخاب دیتاسنتر (مستقل از Virtualizor) ──
-  bot.callbackQuery("intl", async (ctx) => {
+  // ── منوی دیتاسنترها (خرید سرور ابری): دکمه‌های سبز دو‌تا‌دوتا؛ دیتاسنتر غیرقابل‌خرید = قرمز «(ناموجود)» ──
+  const showDatacenters = async (ctx: BotContext) => {
     const kb = new InlineKeyboard();
-    for (const d of listDatacenters("intl")) if (await isEnabled(d.id)) kb.text(d.title, `dc:${d.id}`).row();
-    kb.text("⬅️ بازگشت", "buy");
-    await show(ctx, "دیتاسنتر مورد نظر خود را انتخاب کنید:", kb);
-  });
+    let n = 0;
+    for (const id of MENU_DATACENTERS) {
+      const dc = getDatacenter(id);
+      if (!dc || !(await isEnabled(dc.id))) continue; // خاموش‌شده از پنل ادمین ← در منو نیست
+      const ok = await isPurchasable(dc);
+      kb.add({ text: ok ? dc.title : `${dc.title} (ناموجود)`, callback_data: `dc:${dc.id}`, style: ok ? "success" : "danger" } as never);
+      if (++n % 2 === 0) kb.row();
+    }
+    if (n % 2 === 1) kb.row();
+    kb.text("➡️ بازگشت", "home");
+    await show(ctx, "🖥 <b>خرید سرور ابری</b>\n\nدیتاسنتر مورد نظر خود را انتخاب کنید:", kb);
+  };
+  bot.callbackQuery("buy", showDatacenters);
+  bot.callbackQuery("intl", showDatacenters); // سازگاری با دکمه‌ی «بازگشت به لیست دیتاسنترها» در جریان‌های Rich
 
   bot.callbackQuery(/^dc:(\w+)$/, async (ctx) => {
     const dc = getDatacenter(ctx.match[1]);
