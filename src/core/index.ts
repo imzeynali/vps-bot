@@ -11,4 +11,4 @@ export * from "./flags";
 export * from "./errors";
 export * from "./logger";
 export * from "./password";
-export const BOT_VERSION = "2.0.0";
+export const BOT_VERSION = "2.1.0";

@@ -1,7 +1,7 @@
 /**
- * تست منوی خرید X-ZoneServers با ربات واقعی (تلگرام شبیه‌ساز) + API شبیه‌ساز X-Zone + Postgres:
+ * تست منوی خرید X-ZoneServers با ربات واقعی (تلگرام شبیه‌ساز) + Reseller API شبیه‌ساز X-Zone + Postgres:
  * seed (محصولات/لوکیشن‌ها/ایمیج‌ها + قیمت تصادفی)، کشور ← لوکیشن ← سرور (دسترس‌پذیری هر پلن در لوکیشن) ← توزیع (ایمیج‌های همان محصول)
- * ← نام ← دوره ← سفارش واقعی (Idempotency-Key، رمز، تحویل). اجرا: npm run test:xzonemenu
+ * ← نام ← دوره ← سفارش واقعی (externalOrderId، رمز، تحویل). اجرا: npm run test:xzonemenu
  */
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -14,49 +14,48 @@ async function main() {
   const pid = (n: number) => `p${String(n).padStart(2, "0")}`;
   const RAMS = [1, 2, 2, 4, 4, 8, 8, 16, 16, 32, 1, 2, 4, 8, 16, 32, 64, 64];
   const CPUS = [1, 1, 2, 2, 4, 4, 8, 8, 12, 16, 1, 2, 2, 4, 6, 8, 16, 24];
-  const PRODUCTS = RAMS.map((ram, i) => ({ id: pid(i + 1), name: `VPS-${i + 1}`, type: "vps", monthly_price: 5 + i, hourly_price: 0.01 + i / 1000, specs: { cpu: CPUS[i], ram: `${ram} GB`, storage: `${20 + i * 10} GB` } }));
+  const PRODUCTS = RAMS.map((ram, i) => ({ id: pid(i + 1), name: `VPS-${i + 1}`, category: "VPS", pricing: { monthly: 5 + i, hourly: 0.01 + i / 1000 }, specs: { cpu: CPUS[i], ram: `${ram} GB`, storage: `${20 + i * 10} GB` } }));
   const ALL = PRODUCTS.map((p) => p.id);
   const LOCS = [
-    { value: "romania", name: "Romania", flag: "🇷🇴", country_code: "RO", product_ids: ALL },
-    { value: "germany", name: "Germany", flag: "🇩🇪", country_code: "DE", product_ids: ALL.filter((x) => x !== "p03" && x !== "p18") },
-    { value: "netherlands", name: "Netherlands", flag: "🇳🇱", country_code: "NL", product_ids: ALL, sold_out: true },
-    { value: "usa-dallas", name: "Dallas", flag: "🇺🇸", country_code: "US", product_ids: ALL.filter((x) => x !== "p18") },
-    { value: "usa-miami", name: "Miami", flag: "🇺🇸", country_code: "US", product_ids: ["p01", "p02"] },
-    { value: "bulgaria", name: "Bulgaria", flag: "🇧🇬", country_code: "BG", product_ids: ALL },
-    { value: "france", name: "France", flag: "🇫🇷", country_code: "FR", product_ids: ALL },
-    { value: "czechia-prague-1", name: "Prague", flag: "🇨🇿", country_code: "CZ", product_ids: ALL },
-    { value: "poland", name: "Poland", flag: "🇵🇱", country_code: "PL", product_ids: ALL },
+    { value: "romania", name: "Romania", product_ids: ALL },
+    { value: "germany", name: "Germany", product_ids: ALL.filter((x) => x !== "p03" && x !== "p18") },
+    { value: "netherlands", name: "Netherlands", product_ids: [] as string[] }, // پر
+    { value: "usa-dallas", name: "Dallas", product_ids: ALL.filter((x) => x !== "p18") },
+    { value: "usa-miami", name: "Miami", product_ids: ["p01", "p02"] },
+    { value: "bulgaria", name: "Bulgaria", product_ids: ALL },
+    { value: "france", name: "France", product_ids: ALL },
+    { value: "czechia-prague-1", name: "Prague", product_ids: ALL },
+    { value: "poland", name: "Poland", product_ids: ALL },
   ];
   const IMG = [["i1", "Ubuntu 24.04 LTS"], ["i2", "Ubuntu 22.04 LTS"], ["i3", "Debian 12"], ["i4", "Rocky Linux 9"], ["i5", "AlmaLinux 9"], ["i6", "Ubuntu 24.04 Desktop"], ["i7", "Windows Server 2022"], ["i8", "Fedora 41"]];
-  const imagesOf = (id: string) => (id === "p03" ? IMG.slice(0, 2) : IMG).map(([i, name]) => ({ id: i, name, orderable: true }));
+  const imagesOf = (id: string) => (id === "p03" ? IMG.slice(0, 2) : IMG).map(([i, name]) => ({ id: i, name }));
   const send = (res: http.ServerResponse, code: number, o: unknown) => { res.writeHead(code, { "Content-Type": "application/json", "X-RateLimit-Limit": "1000", "X-RateLimit-Remaining": String(--remaining) }); res.end(JSON.stringify(o)); };
   const srv = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c) => chunks.push(c));
     req.on("end", () => {
       const u = new URL(req.url!, "http://x");
-      const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
-      if (req.headers.authorization !== "Bearer fbk_T") return send(res, 401, { success: false, error: "bad key", code: "UNAUTHORIZED" });
-      const p = u.pathname.replace(/^\/api\/v1/, "");
+      const raw = Buffer.concat(chunks).toString();
+      const body = raw ? JSON.parse(raw) : {};
+      if (req.headers.authorization !== "Bearer rsk_T") return send(res, 401, { success: false, error: "Invalid API key" });
+      if (req.method !== "GET" && !String(req.headers["x-reseller-signature-v2"] ?? "").startsWith("hmac-sha256=")) return send(res, 401, { success: false, error: "Request signature required" });
+      const p = u.pathname.replace(/^\/api\/v1\/reseller/, "");
       const ok = (data: unknown, code = 200) => send(res, code, { success: true, data });
-      if (p === "/") return ok({ user: { email: "a@b.c" }, key: { scopes: ["services", "orders", "billing", "destructive"] }, rate_limit: { limit: 1000, remaining } });
-      if (p === "/account") return ok({ credit_balance: 50, currency: "EUR" });
-      if (p === "/locations") return ok({ locations: LOCS });
-      if (p === "/products") return ok({ products: [...PRODUCTS, { id: "ded1", name: "Dedicated X", type: "dedicated", monthly_price: 90 }] });
-      let m = /^\/products\/(\w+)$/.exec(p);
-      if (m) return ok({ product: { id: m[1], os_images: imagesOf(m[1]!) } });
+      if (p === "/products") return ok({ products: [...PRODUCTS, { id: "ded1", name: "Dedicated X", category: "Dedicated Servers", pricing: { monthly: 90 } }] });
+      let m = /^\/products\/(\w+)\/schema$/.exec(p);
+      if (m) return ok({ productId: m[1], billingCycles: ["monthly", "hourly"], osImages: imagesOf(m[1]!), locationPricing: LOCS.map((l) => ({ value: l.value, name: l.name, monthly: 0, available: l.product_ids.includes(m![1]!) })) });
       if (/^\/products\/\w+\/availability$/.test(p)) return ok({ available: true, code: "available" });
-      if (p === "/orders" && req.method === "POST") { orders.push({ body, idem: req.headers["idempotency-key"] }); return ok({ order: { id: "ord-1" }, services: [{ id: "svc-1", status: "pending" }], document: null, settled: true }, 201); }
-      if (p === "/vps/svc-1" && req.method === "GET") { vpsPolls++; return ok(vpsPolls < 3 ? { id: "svc-1", status: "pending", instance: null, primary_ip: null } : { id: "svc-1", status: "active", instance: { state: "running" }, primary_ip: "203.0.113.50", os_installation_status: "completed" }); }
-      if (p === "/vps/svc-1/password") { passwords.push(body.password); return ok({ available: true, user: "root" }); }
-      if (p === "/services/svc-1/cancel") return ok({ immediate: true });
+      if (p === "/orders" && req.method === "POST") { orders.push({ body }); return ok({ orderId: "ord-1", externalOrderId: body.externalOrderId, status: "paid", services: [{ serviceId: "svc-1", status: "pending" }] }, 201); }
+      if (p === "/services/svc-1" && req.method === "GET") { vpsPolls++; return ok(vpsPolls < 3 ? { serviceId: "svc-1", status: "installing", serverIp: null } : { serviceId: "svc-1", status: "active", serverIp: "203.0.113.50" }); }
+      if (p === "/services/svc-1/password") { passwords.push(body.password); return ok({ message: "ok" }); }
+      if (p === "/services/svc-1" && req.method === "DELETE") return ok({ alreadyTerminated: false });
       return send(res, 404, { success: false, error: "not found", code: "NOT_FOUND" });
     });
   });
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
   const port = (srv.address() as any).port;
   Object.assign(process.env, {
-    BOT_TOKEN: "123456:TESTTOKEN", ADMIN_IDS: "900", XZ_API_URL: `http://127.0.0.1:${port}/api/v1`, XZ_API_KEY: "fbk_T", XZ_TIMEOUT_MS: "3000",
+    BOT_TOKEN: "123456:TESTTOKEN", ADMIN_IDS: "900", XZ_API_URL: `http://127.0.0.1:${port}/api/v1/reseller`, XZ_API_KEY: "rsk_T", XZ_SIGNING_SECRET: "c".repeat(64), XZ_TIMEOUT_MS: "3000",
     XZ_POLL_MS: "50", XZ_BUILD_TIMEOUT_MS: "8000", XZ_ORDERS_PER_15MIN: "100", XZ_RATE_RESERVE: "0", XZ_LOCATIONS: "",
   });
   const { getBot } = await import("../src/bot/index");
@@ -173,7 +172,7 @@ async function main() {
     for (const p of ["xz:b:m", "xz:v", "xz:s", "xz:f"]) assert.ok(Buffer.byteLength(`${p}:${lk}:99999:${ok}`) <= 64, p);
   });
 
-  t("خرید ساعتی کامل: نام دلخواه، کسر قیمت، سفارش با Idempotency-Key و ایمیج درست، رمز ربات روی سرور، تحویل", async () => {
+  t("خرید ساعتی کامل: نام دلخواه، کسر قیمت، سفارش با externalOrderId و ایمیج درست، رمز ربات روی سرور، تحویل", async () => {
     const ro = await locKey("romania");
     const p1 = await plan("p01");
     await cb(`xz:v:${ro}:${p1.id}:xz_ubuntu_2404`);
@@ -190,8 +189,8 @@ async function main() {
     assert.equal(row.status, "active");
     assert.deepEqual([row.ip, row.external_id, row.dc_meta.label, row.dc_meta.region], ["203.0.113.50", "svc-1", "my-xzone-1", "romania"]);
     assert.equal(orders.length, 1);
-    assert.equal(orders[0].idem, `bot-svc-${row.id}`);
-    assert.deepEqual([orders[0].body.productId, orders[0].body.location, orders[0].body.billingCycle, orders[0].body.configOptions.os_image_id], ["p01", "romania", "hourly", "i1"]);
+    assert.equal(orders[0].body.externalOrderId, `bot-svc-${row.id}`);
+    assert.deepEqual([orders[0].body.productId, orders[0].body.configuration.location, orders[0].body.billingCycle, orders[0].body.configuration.osImageId], ["p01", "romania", "hourly", "i1"]);
     assert.deepEqual(passwords, [row.login_pass]);
   });
 

@@ -1,12 +1,13 @@
 import { config, query, queryOne } from "@/core";
-import { EXCLUDE_RE, familyOfLabel, flagOf, osKeyOf, prettyLabel } from "../cgi/geo";
+import { COUNTRIES, COUNTRY_BY_NAME, EXCLUDE_RE, familyOfLabel, flagOf, osKeyOf, prettyLabel } from "../cgi/geo";
 import { randomHourlyPrice } from "../pricing";
 import { arr, call } from "./http";
 /**
- * کاتالوگ X-ZoneServers را از API می‌خواند و در جدول‌های ربات می‌ریزد (idempotent).
+ * کاتالوگ X-ZoneServers (Reseller API) را می‌خواند و در جدول‌های ربات می‌ریزد (idempotent).
  *  - پلن‌ها: GET /products (فقط VPS)؛ غیرفعال و بدون قیمت، تا قیمت (تومان) از XZ_PRICES «نام=قیمت‌ساعتی,...» یا پنل ادمین.
- *  - سیستم‌عامل‌ها: Ubuntu 20.04 / 22.04 / 24.04 (کلید الگو در dc_ref)؛ فقط آن‌هایی که روی اولین محصول VPS وجود دارند فعال می‌شوند.
- *  - لوکیشن‌ها: GET /locations (به‌جز sold_out)، محدود به XZ_LOCATIONS اگر تنظیم باشد.
+ *    قیمت‌های X-Zone (pricing.*) قیمت «عمده‌فروشی» شماست و فقط برای نمایش/برآورد استفاده می‌شود.
+ *  - سیستم‌عامل‌ها و لوکیشن‌ها: GET /products/{id}/schema (osImages، locationPricing). لوکیشنِ جدا endpoint ندارد.
+ *  - فقط محصولاتی که دوره‌ی «hourly» دارند فروخته می‌شوند (ربات ساعتی صورتحساب می‌کند).
  */
 const LEGACY_KEYS: Array<[RegExp, string]> = [[/^ubuntu 20\.04/i, "xz_ubuntu_2004"], [/^ubuntu 22\.04/i, "xz_ubuntu_2204"], [/^ubuntu 24\.04/i, "xz_ubuntu_2404"]];
 const IMG_EXCLUDE = /(desktop|gpu|nvidia|cuda|minimal|windows)/i;
@@ -29,34 +30,75 @@ const numOf = (v: unknown): number => {
   const m = /(\d+(?:\.\d+)?)/.exec(String(v ?? ""));
   return m ? Number(m[1]) : 0;
 };
+const firstDefined = (...v: unknown[]) => v.find((x) => x !== undefined && x !== null && x !== "");
 export interface ProductInfo { id: string; name: string; cpu: number; ramMb: number; diskGb: number; hourly: string | null; monthly: string | null }
-/** محصولات VPS از پاسخ GET /products (نام فیلدها تحمل‌پذیر است) */
+/** محصولات VPS از پاسخ GET /products (نام فیلدهای specs تحمل‌پذیر است؛ قیمت‌ها در pricing.hourly / pricing.monthly) */
 export function parseProducts(j: Json): ProductInfo[] {
-  return arr(j, "products")
-    .filter((p) => p.id && !/dedicated|bare/i.test(`${p.type ?? ""} ${p.kind ?? ""} ${p.category ?? ""}`) && (p.hourly_price != null || /vps/i.test(`${p.type ?? ""} ${p.kind ?? ""} ${p.category ?? ""}`)))
+  return arr(j, "products", "items", "data")
+    .filter((p) => p.id && /vps|virtual|cloud server/i.test(`${p.category ?? ""} ${p.type ?? ""} ${p.name ?? ""}`) && !/dedicated|bare|game|licen[cs]e|domain|colocation/i.test(`${p.category ?? ""} ${p.type ?? ""} ${p.name ?? ""}`))
     .map((p) => {
       const sp = (p.specs ?? {}) as Json;
-      const ramRaw = p.ram_mb ?? p.memory_mb ?? sp.ram ?? p.ram ?? p.memory;
+      const pr = (p.pricing ?? {}) as Json;
+      const mbRaw = firstDefined(sp.ramMb, sp.ram_mb, sp.memoryMb, sp.memory_mb, p.ram_mb);
+      const ramRaw = firstDefined(sp.ram, sp.memory, sp.ramGb, sp.ram_gb, sp.memoryGb, p.ram, p.memory);
       const ram = numOf(ramRaw);
-      const ramMb = p.ram_mb != null || p.memory_mb != null ? ram : /gb/i.test(String(ramRaw)) || (ram > 0 && ram <= 512) ? Math.round(ram * 1024) : ram;
+      const ramMb = mbRaw != null ? numOf(mbRaw) : /mb/i.test(String(ramRaw)) && ram > 64 ? ram : /gb/i.test(String(ramRaw)) || (ram > 0 && ram <= 512) ? Math.round(ram * 1024) : ram;
+      const diskRaw = firstDefined(sp.storage, sp.disk, sp.diskGb, sp.disk_gb, sp.storageGb, sp.ssd, sp.nvme, p.disk_gb, p.disk);
+      const disk = numOf(diskRaw);
       return {
         id: String(p.id), name: String(p.name ?? p.id),
-        cpu: numOf(p.vcpus ?? p.cpu ?? sp.cpu ?? sp.vcpus ?? p.cores),
-        ramMb, diskGb: numOf(p.disk_gb ?? sp.storage ?? sp.disk ?? p.storage ?? p.disk),
-        hourly: p.hourly_price != null ? String(p.hourly_price) : null, monthly: p.monthly_price != null ? String(p.monthly_price) : null,
+        cpu: numOf(firstDefined(sp.cpu, sp.vcpu, sp.vcpus, sp.cores, sp.cpuCores, sp.cpu_cores, p.vcpus, p.cpu)),
+        ramMb, diskGb: /tb/i.test(String(diskRaw)) ? disk * 1000 : disk,
+        hourly: pr.hourly != null ? String(pr.hourly) : null, monthly: pr.monthly != null ? String(pr.monthly) : null,
       };
     });
 }
 
 export interface LocationInfo { value: string; name: string; flag: string; cc: string; soldOut: boolean; productIds: string[] | null }
-export function parseLocations(j: Json): LocationInfo[] {
-  return arr(j, "locations")
-    .filter((l) => l.value)
-    .map((l) => {
-      const cc = String(l.country_code ?? "").toLowerCase();
-      const ids = Array.isArray(l.product_ids) ? l.product_ids.map(String) : null; // null = اطلاعاتی نیست (همه‌ی محصول‌ها)
-      return { value: String(l.value), name: String(l.name ?? l.value), flag: String(l.flag ?? "") || (/^[a-z]{2}$/.test(cc) ? flagOf(cc) : "🌍"), cc: /^[a-z]{2}$/.test(cc) ? cc : "xx", soldOut: l.sold_out === true, productIds: ids };
-    });
+
+/** نام انگلیسی کشور (Intl) ← کد ISO؛ برای تشخیص کشورِ لوکیشن‌ها از «نام» */
+let NAME_TO_CC: Map<string, string> | null = null;
+function nameToCc(): Map<string, string> {
+  if (NAME_TO_CC) return NAME_TO_CC;
+  const m = new Map<string, string>(Object.entries(COUNTRY_BY_NAME));
+  try {
+    const dn = new Intl.DisplayNames(["en"], { type: "region" });
+    for (let a = 65; a <= 90; a++) for (let b = 65; b <= 90; b++) {
+      const code = String.fromCharCode(a, b);
+      const n = dn.of(code);
+      if (n && n !== code) m.set(n.toLowerCase(), code.toLowerCase());
+    }
+  } catch { /* ICU ندارد */ }
+  for (const [k, v] of Object.entries({ usa: "us", uk: "gb", "united arab emirates": "ae", uae: "ae", czechia: "cz", "czech republic": "cz", holland: "nl", "hong kong": "hk" })) m.set(k, v);
+  return (NAME_TO_CC = m);
+}
+/** کشورِ یک لوکیشن از نام/مقدار: نام کشور داخل متن («Frankfurt, Germany»)، یا پیشوند دو‌حرفی مقدار (de1، us-dallas) */
+export function ccOfLocation(value: string, name: string): string {
+  const map = nameToCc();
+  const text = `${name} ${value}`.toLowerCase().replace(/[^a-z ]+/g, " ").replace(/\s+/g, " ");
+  const exact = map.get(name.trim().toLowerCase()) ?? map.get(value.toLowerCase().replace(/[-_]+/g, " "));
+  if (exact) return exact;
+  for (const [n, cc] of [...map.entries()].sort((x, y) => y[0].length - x[0].length)) if (n.length >= 3 && new RegExp(`(^| )${n}( |$)`).test(text)) return cc;
+  const pre = /^([a-z]{2})(?:[\d_-]|$)/.exec(value.toLowerCase());
+  return pre && (COUNTRIES[pre[1]!] || nameToCc().size > 30) ? pre[1]! : "xx";
+}
+
+/** لوکیشن‌ها از locationPricing شِمای محصولات (productId ← schema) */
+export function parseLocations(schemas: Array<{ productId: string; schema: Json }>): LocationInfo[] {
+  const by = new Map<string, LocationInfo & { _avail: Set<string>; _all: Set<string> }>();
+  for (const { productId, schema } of schemas) {
+    for (const l of arr(schema, "locationPricing", "locations")) {
+      if (!l.value) continue;
+      const value = String(l.value);
+      const name = String(l.name ?? value);
+      const cc = ccOfLocation(value, name);
+      const cur = by.get(value) ?? { value, name, flag: cc === "xx" ? "🌐" : flagOf(cc), cc, soldOut: true, productIds: [], _avail: new Set<string>(), _all: new Set<string>() };
+      cur._all.add(productId);
+      if (l.available !== false) cur._avail.add(productId);
+      by.set(value, cur);
+    }
+  }
+  return [...by.values()].map(({ _avail, _all, ...l }) => ({ ...l, productIds: [..._avail], soldOut: _avail.size === 0 }));
 }
 
 /** کلید کوتاه لوکیشن (xz_<cc>_<نام>)؛ کشور از خود کلید خوانده می‌شود و طول برای callback_data امن است */
@@ -93,20 +135,26 @@ export interface SeedResult {
 export async function seedCatalog(opts: SeedOpts = {}): Promise<SeedResult> {
   const prices = opts.prices ?? parsePrices(process.env.XZ_PRICES);
   const randomPrices = opts.randomPrices ?? process.env.XZ_RANDOM_PRICES === "1";
-  const products = parseProducts(await call("GET", "/products"));
-  const locs = parseLocations(await call("GET", "/locations"));
-  const sellable = locs.filter((l) => !l.soldOut && (!config.xzone.locations.length || config.xzone.locations.includes(l.value)));
-  const haveLocInfo = locs.some((l) => l.productIds !== null);
+  const all = parseProducts(await call("GET", "/products"));
 
-  // سیستم‌عامل‌های هر محصول (یک درخواست برای هر محصول)
+  // شِمای هر محصول (یک درخواست برای هر محصول): دوره‌های فروش، ایمیج‌ها، لوکیشن‌ها
+  const schemas: Array<{ productId: string; schema: Json }> = [];
   const osByProduct = new Map<string, OsEntry[]>();
   const allOs = new Map<string, OsEntry>();
-  for (const p of products) {
-    const detail = (await call("GET", `/products/${p.id}`)) as Json;
-    const list = osEntries(arr((detail.product ?? detail) as Json, "os_images"));
+  const products: ProductInfo[] = [];
+  for (const p of all) {
+    const schema = (await call("GET", `/products/${p.id}/schema`)) as Json;
+    const cycles = arr(schema, "billingCycles").map((c) => String(typeof c === "string" ? c : c?.value ?? c?.id ?? c?.name ?? "").toLowerCase());
+    if (cycles.length && !cycles.includes("hourly")) continue; // دوره‌ی ساعتی ندارد ← فروش در این ربات ممکن نیست
+    products.push(p);
+    schemas.push({ productId: p.id, schema });
+    const list = osEntries(arr(schema, "osImages", "os_images"));
     osByProduct.set(p.id, list);
     for (const o of list) if (!allOs.has(o.key)) allOs.set(o.key, o);
   }
+  const locs = parseLocations(schemas);
+  const sellable = locs.filter((l) => !l.soldOut && (!config.xzone.locations.length || config.xzone.locations.includes(l.value)));
+  const haveLocInfo = locs.length > 0;
 
   let created = 0, activated = 0, random = 0;
   for (const p of products) {

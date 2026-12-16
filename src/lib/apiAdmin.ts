@@ -67,9 +67,9 @@ export const FIELDS: Record<string, FieldDef[]> = {
     f({ env: "UPCLOUD_PASSWORD_MODE", label: "حالت رمز root", pattern: /^(userdata|api)$/, hint: "userdata یا api", get: () => config.upcloud.passwordMode, set: (v) => (config.upcloud.passwordMode = v as "api" | "userdata") }),
   ],
   xzone: [
-    f({ env: "XZ_API_KEY", label: "API Key", secret: true, core: true, pattern: SECRET_RE, hint: "کلید fbk_… با scopeهای services، orders، billing، destructive", get: () => config.xzone.apiKey, set: (v) => (config.xzone.apiKey = v) }),
+    f({ env: "XZ_API_KEY", label: "API Key", secret: true, core: true, pattern: SECRET_RE, hint: "کلید rsk_… (Reseller API) با scopeهای read، orders، services، destructive", get: () => config.xzone.apiKey, set: (v) => (config.xzone.apiKey = v) }),
     f({ env: "XZ_LOCATIONS", label: "لوکیشن‌های فروش", pattern: LIST_RE, hint: "valueها جدا با کاما؛ خالی = همه", get: () => config.xzone.locations.join(","), set: (v) => (config.xzone.locations = v.split(",").map((x) => x.trim()).filter(Boolean)) }),
-    f({ env: "XZ_PROJECT", label: "پروژه", pattern: ID_RE, hint: "شناسه/slug پروژه (اختیاری)", get: () => config.xzone.project, set: (v) => (config.xzone.project = v) }),
+    f({ env: "XZ_SIGNING_SECRET", label: "Signing secret", secret: true, core: true, pattern: /^[0-9a-fA-F]{64}$/, hint: "۶۴ کاراکتر hex از reseller portal ← API Settings (غیر از کلید rsk_)", get: () => config.xzone.signingSecret, set: (v) => (config.xzone.signingSecret = v) }),
   ],
 };
 

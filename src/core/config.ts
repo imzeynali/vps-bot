@@ -99,14 +99,16 @@ const baseConfig = {
     buildTimeoutMs: num(process.env.UPCLOUD_BUILD_TIMEOUT_MS, 360000),
     pollMs: num(process.env.UPCLOUD_POLL_MS, 4000),
   },
-  // ── دیتاسنتر X-ZoneServers (بین‌الملل) — API ورژن 1 با کلید Bearer (fbk_…) ──
+  // ── دیتاسنتر X-ZoneServers (بین‌الملل) — Reseller API با کلید Bearer (rsk_…) + امضای HMAC ──
   xzone: {
-    apiUrl: (process.env.XZ_API_URL || "https://my.x-zoneservers.com/api/v1").trim().replace(/\/+$/, ""),
+    /** Reseller API (کلید rsk_…): همه‌ی درخواست‌های POST/PUT/DELETE باید با HMAC امضا شوند */
+    apiUrl: (process.env.XZ_API_URL || "https://my.x-zoneservers.com/api/v1/reseller").trim().replace(/\/+$/, ""),
     apiKey: (process.env.XZ_API_KEY ?? "").trim(),
-    project: (process.env.XZ_PROJECT ?? "").trim(), // (اختیاری) شناسه/slug پروژه برای جدا کردن سرورهای ربات
+    /** «Signing secret» (۶۴ کاراکتر hex) از reseller portal ← API Settings؛ کلید HMAC امضای درخواست‌ها (غیر از API key) */
+    signingSecret: (process.env.XZ_SIGNING_SECRET ?? "").trim(),
     /** لوکیشن‌هایی که فروخته می‌شوند (value ها، جدا با کاما)؛ خالی = همه‌ی لوکیشن‌های سفارش‌پذیر */
     locations: (process.env.XZ_LOCATIONS ?? "").split(",").map((x) => x.trim()).filter(Boolean),
-    /** سقف سفارش در هر ۱۵ دقیقه (مستندات: ۳۰) — کمی کمتر برای حاشیه‌ی امن */
+    /** سقف سفارش در هر ۱۵ دقیقه (پیش‌فرض محافظه‌کارانه؛ سقف واقعی را X-Zone تعیین می‌کند) — کمی کمتر برای حاشیه‌ی امن */
     ordersPer15Min: num(process.env.XZ_ORDERS_PER_15MIN, 28),
     /** حداقل درخواست باقی‌مانده در ساعت (سقف ۱۰۰۰ برای هر کلید)؛ کمتر از آن سفارش جدید پذیرفته نمی‌شود تا برای power/صورتحساب بماند */
     rateReserve: num(process.env.XZ_RATE_RESERVE, 120),

@@ -1,3 +1,4 @@
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { config } from "@/core";
 
 export type XzErrorKind = "config" | "auth" | "network" | "http" | "build" | "rate";
@@ -51,38 +52,66 @@ export interface CallOpts {
   body?: unknown;
   query?: Record<string, string>;
   headers?: Record<string, string>;
-  /** درخواست idempotent (مثل POST /orders با Idempotency-Key): روی خطای گذرا تکرار می‌شود */
+  /** درخواست idempotent (مثل POST /orders با externalOrderId): روی خطای گذرا تکرار می‌شود (هر تلاش دوباره امضا می‌شود) */
   safeRetry?: boolean;
 }
 
-const HINT_CAPACITY = new Set(["LOCATION_SOLD_OUT", "NO_CAPACITY", "PRODUCT_UNAVAILABLE", "SOLD_OUT", "LOCATION_UNAVAILABLE"]);
+const HINT_CAPACITY = new Set(["LOCATION_SOLD_OUT", "NO_CAPACITY", "PRODUCT_UNAVAILABLE", "SOLD_OUT", "LOCATION_UNAVAILABLE", "NO_STOCK", "OUT_OF_STOCK"]);
 function hintOf(code: string | undefined, msg: string): string | undefined {
   if (code && HINT_CAPACITY.has(code)) return "ظرفیت این لوکیشن موقتاً تکمیل است.";
-  if (/credit|balance|funds/i.test(msg)) return "ظرفیت این لوکیشن موقتاً در دسترس نیست.";
+  if (/credit|balance|funds|insufficient|payment/i.test(msg)) return "ظرفیت این لوکیشن موقتاً در دسترس نیست.";
   return undefined;
 }
 
+// ───────── امضای V2 (فقط POST/PUT/PATCH/DELETE؛ GET امضا نمی‌شود) ─────────
 /**
- * درخواست به API ورژن 1: «Authorization: Bearer fbk_…». پاسخ‌ها پاکت {success,data} دارند؛ `data` برگردانده می‌شود.
- * GET روی 5xx/429/قطع شبکه تا دو بار (با Retry-After) تکرار می‌شود. عملیات پولی (/pay، /orders بدون کلید) هرگز خودکار تکرار نمی‌شود.
+ * رشته‌ی امضا: ۶ فیلد با LF، بدون LF پایانی:
+ *   v2 \n timestamp \n nonce \n METHOD \n /api/v1/reseller<path><?query> \n sha256hex(body)
+ * HMAC-SHA256 با «signing secret» (نه API key) ← hex ← هدر `X-Reseller-Signature-V2: hmac-sha256=<hex>`.
+ */
+export function signV2(secret: string, method: string, signedPath: string, body: string, timestamp: string, nonce: string): string {
+  const bodyHash = createHash("sha256").update(body, "utf8").digest("hex");
+  const toSign = ["v2", timestamp, nonce, method.toUpperCase(), signedPath, bodyHash].join("\n");
+  return "hmac-sha256=" + createHmac("sha256", secret).update(toSign, "utf8").digest("hex");
+}
+const SIGNED = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+/** مسیر پایه‌ی API (بخش path از XZ_API_URL، مثلاً /api/v1/reseller) که در رشته‌ی امضا قبل از مسیر می‌آید */
+const basePath = () => new URL(config.xzone.apiUrl).pathname.replace(/\/+$/, "");
+
+/**
+ * درخواست به Reseller API: «Authorization: Bearer rsk_…». پاسخ‌ها پاکت {success,data} دارند؛ `data` برگردانده می‌شود.
+ * درخواست‌های تغییردهنده با HMAC-SHA256 (V2) امضا می‌شوند؛ هر تلاش (حتی تکرار) timestamp و nonce تازه می‌گیرد.
+ * GET روی 5xx/429/قطع شبکه تا دو بار (با Retry-After) تکرار می‌شود. عملیات پولی (POST /orders بدون externalOrderId) هرگز خودکار تکرار نمی‌شود.
  */
 export async function call<T = Json>(method: string, path: string, opts: CallOpts = {}): Promise<T> {
   if (!isConfigured()) throw new XzError("XZ_API_KEY تنظیم نشده", "config");
+  const signed = SIGNED.has(method.toUpperCase());
+  if (signed && !config.xzone.signingSecret) throw new XzError("XZ_SIGNING_SECRET تنظیم نشده (Signing secret از reseller portal ← API Settings؛ برای هر درخواست تغییردهنده لازم است)", "config");
   const retriable = method === "GET" || opts.safeRetry === true;
   const qs = opts.query ? "?" + new URLSearchParams(opts.query).toString() : "";
+  // بدنه یک‌بار سریالایز می‌شود و همان بایت‌ها هش و ارسال می‌شوند
+  const bodyStr = opts.body !== undefined ? JSON.stringify(opts.body) : "";
   for (let attempt = 0; ; attempt++) {
     let r: Response;
+    const sigHeaders: Record<string, string> = {};
+    if (signed) {
+      const ts = String(Math.floor(Date.now() / 1000));
+      const nonce = randomBytes(16).toString("hex");
+      sigHeaders["X-Reseller-Timestamp"] = ts;
+      sigHeaders["X-Reseller-Nonce"] = nonce;
+      sigHeaders["X-Reseller-Signature-V2"] = signV2(config.xzone.signingSecret, method, basePath() + path + qs, bodyStr, ts, nonce);
+    }
     try {
       r = await fetch(config.xzone.apiUrl + path + qs, {
         method,
         headers: {
           Authorization: `Bearer ${config.xzone.apiKey}`,
           Accept: "application/json",
-          ...(config.xzone.project ? { "X-Project-Id": config.xzone.project } : {}),
           ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
+          ...sigHeaders,
           ...opts.headers,
         },
-        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        body: opts.body !== undefined ? bodyStr : undefined,
         signal: AbortSignal.timeout(config.xzone.timeoutMs),
       });
     } catch (e) {
@@ -91,7 +120,7 @@ export async function call<T = Json>(method: string, path: string, opts: CallOpt
     }
     noteRate(r.headers);
     const retryAfter = Number(r.headers.get("retry-after")) || undefined;
-    if (retriable && [429, 500, 502, 503].includes(r.status) && attempt < 2) {
+    if (retriable && [429, 500, 502, 503].includes(r.status) && attempt < 2 && !(r.status === 502 && method === "POST")) {
       await sleep(Math.min((retryAfter ?? 0) * 1000 || 500 * 2 ** attempt, 8000) + Math.random() * 300);
       continue;
     }
@@ -104,14 +133,22 @@ export async function call<T = Json>(method: string, path: string, opts: CallOpt
       if (data && typeof data === "object") Object.defineProperty(data, "__status", { value: r.status, enumerable: false });
       return data as T;
     }
-    const code = json.code ? String(json.code) : undefined;
-    const msg = String(json.error ?? "") || (Object.keys(json).length ? "" : text.replace(/\s+/g, " ").slice(0, 160));
-    const detail = Array.isArray(json.details) ? ` (${json.details.map((d: Json) => `${d.field}: ${d.message}`).join("؛ ").slice(0, 160)})` : "";
-    if (r.status === 401) throw new XzError(`احراز هویت X-Zone رد شد (HTTP 401)${msg ? ": " + msg : ""}`, "auth", 401, code);
-    if (r.status === 403 && code === "SCOPE_REQUIRED") throw new XzError(`کلید X-Zone دسترسی «${json.scope ?? "?"}» ندارد؛ کلید جدید با همه‌ی scopeها بسازید`, "config", 403, code);
-    if (r.status === 403 && ["FORBIDDEN", "ACCOUNT_SUSPENDED", "FEATURE_DISABLED"].includes(code ?? "") && /allowlist|IP/i.test(msg)) throw new XzError(`X-Zone: IP این سرور در لیست مجاز کلید نیست: ${msg}`, "auth", 403, code);
+    const errObj = json.error && typeof json.error === "object" ? (json.error as Json) : null;
+    const code = json.code ? String(json.code) : errObj?.code ? String(errObj.code) : undefined;
+    const msg = (errObj ? String(errObj.message ?? "") : String(json.error ?? json.message ?? "")) || (Object.keys(json).length ? "" : text.replace(/\s+/g, " ").slice(0, 160));
+    const dets = Array.isArray(json.details) ? json.details : Array.isArray(errObj?.details) ? (errObj!.details as Json[]) : [];
+    const detail = dets.length ? ` (${dets.map((d: Json) => `${d.field}: ${d.message}`).join("؛ ").slice(0, 160)})` : "";
+    if (r.status === 401) {
+      const hintSig = /signature|nonce|timestamp/i.test(msg) ? " — Signing secret/ساعت سرور را بررسی کنید" : /invalid api key/i.test(msg) ? " — API key (rsk_…) یا فعال‌بودن پروفایل reseller را بررسی کنید" : "";
+      throw new XzError(`احراز هویت X-Zone رد شد (HTTP 401)${msg ? ": " + msg : ""}${hintSig}`, "auth", 401, code);
+    }
+    if (r.status === 403 && /scope/i.test(`${code ?? ""} ${msg}`)) throw new XzError(`کلید X-Zone دسترسی لازم را ندارد (${json.scope ?? msg}); کلید جدید با scopeهای read, orders, services, destructive بسازید`, "config", 403, code ?? "SCOPE_REQUIRED");
+    if (r.status === 403 && /allowlist|\bIP\b/i.test(msg)) throw new XzError(`X-Zone: IP این سرور در لیست مجاز کلید نیست: ${msg}`, "auth", 403, code);
     if (r.status === 429) throw new XzError(`${method} ${path} → HTTP 429 [${code ?? "RATE_LIMITED"}]${msg ? ": " + msg : ""}`, "rate", 429, code, undefined, retryAfter);
-    throw new XzError(`${method} ${path} → HTTP ${r.status}${code ? ` [${code}]` : ""}${msg ? ": " + msg : ""}${detail}`, "http", r.status, code, hintOf(code, msg), retryAfter);
+    // 502 روی POST /orders: پرداخت شده ولی ساخت ناموفق — تکرار نکنید؛ orderId در data است
+    const orderId = json.data?.orderId ?? json.orderId;
+    const extra = r.status === 502 && orderId ? ` (orderId ${orderId})` : "";
+    throw new XzError(`${method} ${path} → HTTP ${r.status}${code ? ` [${code}]` : ""}${msg ? ": " + msg : ""}${detail}${extra}`, "http", r.status, code, hintOf(code, msg), retryAfter);
   }
 }
 
@@ -121,27 +158,32 @@ export const arr = (j: Json, ...keys: string[]): Json[] => {
   return Array.isArray(j) ? (j as unknown as Json[]) : [];
 };
 
-export interface VpsInfo { id: string; status: string; state: string | null; ip: string | null; failure: { code: string; message: string } | null; osInstall: string | null; raw: Json }
+/** سرویس X-Zone (GET /services/{id}): status = pending | pending_payment | installing | active | suspended | provisioning_failed | cancelled | terminated | fraud */
+export interface VpsInfo { id: string; status: string; ip: string | null; hostname: string | null; location: string | null; raw: Json }
 export function vpsInfo(j: Json): VpsInfo {
-  const v = (j.vps ?? j) as Json;
-  const f = v.failure && typeof v.failure === "object" ? { code: String(v.failure.code ?? "unknown"), message: String(v.failure.message ?? "") } : null;
-  return { id: String(v.id ?? ""), status: String(v.status ?? ""), state: v.instance?.state ? String(v.instance.state) : null, ip: v.primary_ip ? String(v.primary_ip) : null, failure: f, osInstall: v.os_installation_status ? String(v.os_installation_status) : null, raw: v };
+  const v = (j.service ?? j) as Json;
+  const ip = v.serverIp ?? v.server_ip ?? v.ip ?? v.primaryIp;
+  return {
+    id: String(v.serviceId ?? v.id ?? ""), status: String(v.status ?? ""),
+    ip: ip ? String(ip) : null, hostname: v.hostname ? String(v.hostname) : null, location: v.serverLocation ? String(v.serverLocation) : null, raw: v,
+  };
 }
 export async function getVps(id: string): Promise<VpsInfo | null> {
-  try { return vpsInfo(await call("GET", `/vps/${id}`)); }
+  try { return vpsInfo(await call("GET", `/services/${id}`)); }
   catch (e) { if (e instanceof XzError && e.kind === "http" && e.status === 404) return null; throw e; }
 }
 
-/** ایمیج سیستم‌عامل از فهرست os_images/templates: key مثل «ubuntu-24.04» ← اولین نامِ مطابق (بدون desktop/gpu/cuda) */
+/** ایمیج سیستم‌عامل از osImages محصول: key مثل «ubuntu-24.04» ← اولین نامِ مطابق (بدون desktop/gpu/cuda) */
 export function osKeyRegex(key: string): RegExp {
   const m = /^([a-z]+)-(\d+(?:\.\d+)?)$/i.exec(key);
   if (!m) return new RegExp(key.replace(/[^a-z0-9]+/gi, "[^a-z0-9]*"), "i");
   return new RegExp(`${m[1]}[^0-9]*${m[2]!.replace(".", "\\.")}`, "i");
 }
+const imgName = (i: Json) => String(i.name ?? "");
 export function pickImage(list: Json[], key: string): Json | null {
   // ابتدا نام دقیق ایمیج (بدون حساسیت به حروف)؛ بعد کلید الگوی قدیمی مثل ubuntu-24.04
-  const exact = list.find((i) => String(i.name ?? "").toLowerCase() === key.toLowerCase() && i.orderable !== false);
+  const exact = list.find((i) => imgName(i).toLowerCase() === key.toLowerCase() && i.orderable !== false);
   if (exact) return exact;
   const re = osKeyRegex(key);
-  return list.find((i) => re.test(String(i.name ?? "")) && !/desktop|gpu|nvidia|cuda|minimal|windows/i.test(String(i.name)) && i.orderable !== false) ?? null;
+  return list.find((i) => re.test(imgName(i)) && !/desktop|gpu|nvidia|cuda|minimal|windows/i.test(imgName(i)) && i.orderable !== false) ?? null;
 }

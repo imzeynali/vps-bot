@@ -169,16 +169,19 @@ Next.js حلقه پس‌زمینه ندارد؛ باید هر دقیقه این 
 
 ## X-ZoneServers (بین‌الملل)
 
-دیتاسنتر `xzone` در `src/datacenters/xzone/` است (API: https://my.x-zoneservers.com/api/v1/docs). جریان خرید استاندارد است (لوکیشن ← سیستم‌عامل ← پلن ← پرداخت).
+دیتاسنتر `xzone` در `src/datacenters/xzone/` است و با **Reseller API** کار می‌کند (https://my.x-zoneservers.com/api/v1/reseller/docs). جریان خرید استاندارد است (لوکیشن ← سیستم‌عامل ← پلن ← پرداخت).
 
-- راه‌اندازی: `vpsbot xzone` — کلید را می‌پرسد، حساب و **سقف‌ها** را نشان می‌دهد، کاتالوگ را وارد می‌کند و تست زنده را پیشنهاد می‌دهد
-- کشف: `npm run xzone:discover` — scopeها، اعتبار، لوکیشن‌ها، محصولات، ظرفیت و برآورد «سقف تعداد سرور»
-- seed: `npm run xzone:seed` — پلن‌ها غیرفعال و بدون قیمت (قیمت از پنل ادمین یا `XZ_PRICES`)
-- تست زنده: `npm run xzone:smoke -- create [osKey] [location]` و `... -- delete <id>`
-- **کلید API:** باید scopeهای `services`، `orders`، `billing` و `destructive` را داشته باشد (بعداً قابل افزودن نیست) و اگر IP allowlist دارد، IP سرور ربات مجاز باشد.
-- **رمز root:** پلتفرم رمز را خودش می‌گذارد؛ ربات بعد از آماده‌شدن سرور رمز خودش را با `POST /vps/{id}/password` ثبت می‌کند (VM باید running باشد).
-- **ریبیلد** (نصب مجدد OS) پشتیبانی می‌شود.
-- **سقف‌ها:** ۳۰ سفارش در ۱۵ دقیقه (≈ ۱۲۰ سرور در ساعت)، ۱۰۰۰ درخواست در ساعت برای هر کلید (polling هم حساب می‌شود؛ ربات سفارش را وقتی کمتر از `XZ_RATE_RESERVE` درخواست مانده نمی‌پذیرد)، اعتبار حساب X-Zone (فروش ساعتی از اعتبار کم می‌شود) و ظرفیت هر لوکیشن/محصول. مستندات سقف ثابتی برای تعداد سرور هر حساب نمی‌گویند.
+- **دو مقدار لازم است** (reseller portal ← API Settings): ۱) کلید API با پیشوند `rsk_` (`XZ_API_KEY`)، ۲) **Signing secret** ۶۴ کاراکتری hex (`XZ_SIGNING_SECRET`). همه‌ی درخواست‌های POST/PUT/DELETE (ساخت، حذف، روشن/خاموش، رمز، ریبیلد) با HMAC-SHA256 «V2» امضا می‌شوند؛ GETها امضا نمی‌شوند.
+- **scopeهای کلید:** `read`، `orders`، `services`، `destructive` (بعداً قابل افزودن نیست)؛ اگر IP allowlist دارد، IP سرور ربات مجاز باشد.
+- راه‌اندازی: `vpsbot xzone` — هر دو مقدار را می‌پرسد، محصولات/لوکیشن‌ها را نشان می‌دهد، کاتالوگ را وارد می‌کند و تست زنده را پیشنهاد می‌دهد
+- کشف: `npm run xzone:discover` — محصولات و قیمت عمده‌فروشی، ایمیج‌ها، لوکیشن‌ها، ظرفیت و برآورد سقف
+- seed: `npm run xzone:seed` — پلن‌ها غیرفعال و بدون قیمت (قیمت تومانی از پنل ادمین یا `XZ_PRICES`)؛ فقط محصولات دارای دوره‌ی `hourly`
+- تست زنده: `npm run xzone:smoke -- create [osKey] [location]` و `... -- delete <id>` (درستیِ Signing secret و scopeها اینجا معلوم می‌شود)
+- **ساخت:** `POST /orders` با `externalOrderId` (کلید idempotency: تکرار سفارش دوباره شارژ نمی‌کند). پایان ساخت از `GET /services/{id}` (وضعیت `active` + `serverIp`).
+- **رمز root:** ربات بعد از `active` شدن با `POST /services/{id}/password` رمز خودش را ثبت می‌کند (scope `destructive`).
+- **حذف:** `DELETE /services/{id}` — تنها راه توقف صورتحساب عمده‌فروشی (idempotent).
+- **ریبیلد** (نصب مجدد OS) با `POST /services/{id}/reinstall` پشتیبانی می‌شود.
+- **سقف‌ها:** سهمیه‌ی ساعتی هر کلید (هدرهای `X-RateLimit-*`؛ polling هم حساب می‌شود؛ ربات سفارش را وقتی کمتر از `XZ_RATE_RESERVE` درخواست مانده نمی‌پذیرد)، سقف داخلی `XZ_ORDERS_PER_15MIN`، روش پرداخت/اعتبار حساب reseller و ظرفیت هر لوکیشن/محصول.
 
 ## مدیریت API دیتاسنترها از پنل ادمین
 

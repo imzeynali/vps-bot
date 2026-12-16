@@ -14,7 +14,7 @@ set -uo pipefail
 cd /tmp 2>/dev/null || true
 
 # ───────────────────────────── Settings ─────────────────────────────
-INSTALLER_VERSION="1.9.0"
+INSTALLER_VERSION="1.10.0"
 DEFAULT_REPO="YOUR_GITHUB_USERNAME/vps-bot-next"   # ← replace with your own repo
 APP_USER="vpsbot"
 INSTALL_ROOT="/opt/vps-bot"
@@ -41,6 +41,7 @@ H3C_AUTH_URL=""; H3C_USERNAME=""; H3C_PASSWORD=""; H3C_USER_DOMAIN="Default"; H3
 VIRTUA_API_KEY=""
 UPCLOUD_TOKEN=""
 XZ_API_KEY=""
+XZ_SIGNING_SECRET=""
 H3C_LOCS=(mia dfw sfo waw ala mnl)
 h3c_default_region() { case "$1" in mia) echo Miami;; dfw) echo Dallas;; sfo) echo SanFrancisco;; waw) echo Warsaw;; ala) echo Almaty;; mnl) echo Manila;; *) echo "-";; esac; }
 h3c_title() { case "$1" in mia) echo "🇺🇸 Miami";; dfw) echo "🇺🇸 Dallas";; sfo) echo "🇺🇸 San Francisco";; waw) echo "🇵🇱 Warsaw";; ala) echo "🇰🇿 Almaty";; mnl) echo "🇵🇭 Manila";; *) echo "$1";; esac; }
@@ -764,31 +765,39 @@ do_upcloud() {
 step_env_xzone() {
   [[ -n "$XZ_API_KEY" ]] || return 0
   env_put XZ_API_KEY "$XZ_API_KEY"
+  [[ -n "$XZ_SIGNING_SECRET" ]] && env_put XZ_SIGNING_SECRET "$XZ_SIGNING_SECRET"
   chown "$APP_USER":"$APP_USER" "$ENV_FILE"; chmod 600 "$ENV_FILE"
 }
 
 xzone_configured() { [[ -n "$(env_get XZ_API_KEY)" ]]; }
 
-# HTTP status of GET /api/v1/ with the API key (200 = good, 401/403 = rejected)
+# HTTP status of GET /api/v1/reseller/products with the API key (200 = good, 401/403 = rejected). GET requests are not signed.
 xzone_auth_code() {
-  curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H "Authorization: Bearer $1" "https://my.x-zoneservers.com/api/v1/" 2>/dev/null || echo 000
+  curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H "Authorization: Bearer $1" "https://my.x-zoneservers.com/api/v1/reseller/products?limit=1" 2>/dev/null || echo 000
 }
 
 ask_xzone_credentials() {
   local code
-  XZ_API_KEY=""
-  info "X-ZoneServers: client panel → ${B}Profile → API Keys${R} (starts with ${B}fbk_${R}, shown only once)."
-  info "Tick ALL scopes: ${B}services, orders, billing, destructive${R} (scopes cannot be added later). If you set an IP allowlist, allow THIS server: $(curl -s -m 6 https://api.ipify.org 2>/dev/null)"
+  XZ_API_KEY=""; XZ_SIGNING_SECRET=""
+  info "X-ZoneServers (Reseller API): reseller portal → ${B}API Settings${R}. You need TWO secrets:"
+  info "  1) the API key (starts with ${B}rsk_${R}, shown only once), 2) the ${B}Signing secret${R} (64 hex characters) used to sign every create/delete/power request."
+  info "Tick scopes: ${B}read, orders, services, destructive${R} (scopes cannot be added later). If you set an IP allowlist, allow THIS server: $(curl -s -m 6 https://api.ipify.org 2>/dev/null)"
   while true; do
-    prompt_secret XZ_API_KEY "X-Zone API key (hidden)"
+    prompt_secret XZ_API_KEY "X-Zone API key rsk_… (hidden)"
     code="$(xzone_auth_code "$XZ_API_KEY")"
     if [[ "$code" == "200" ]]; then ok "X-Zone login works"; break
-    elif [[ "$code" == "401" || "$code" == "403" ]]; then warn "X-Zone rejected the key (HTTP ${code}). Check the key and its IP allowlist."
+    elif [[ "$code" == "401" || "$code" == "403" ]]; then warn "X-Zone rejected the key (HTTP ${code}). Check the key (rsk_…), that the reseller profile is active, and the IP allowlist."
     else
       warn "Could not verify (HTTP ${code}) — network problem?"
       confirm "Use this key anyway?" n && break
     fi
     confirm "Try again?" y || { XZ_API_KEY=""; return 0; }
+  done
+  while true; do
+    prompt_secret XZ_SIGNING_SECRET "X-Zone Signing secret (64 hex, hidden)"
+    [[ "$XZ_SIGNING_SECRET" =~ ^[0-9a-fA-F]{64}$ ]] && { ok "Signing secret format looks right (it is verified by the live test)"; break; }
+    warn "The Signing secret must be exactly 64 hex characters (it is NOT the rsk_ key)."
+    confirm "Try again?" y || { XZ_SIGNING_SECRET=""; return 0; }
   done
 }
 
@@ -798,7 +807,7 @@ xzone_setup() {
   xzone_configured || { warn "X-Zone API key is not set. Run ${B}vpsbot xzone${R}."; return 1; }
   section "X-ZoneServers — account, catalog, limits"
   info "Reading your X-Zone account…"
-  app_run "npm run --silent xzone:discover" || { err "Could not read the account. Check XZ_API_KEY (scopes / IP allowlist), then run: ${B}vpsbot xzone${R}"; return 1; }
+  app_run "npm run --silent xzone:discover" || { err "Could not read the account. Check XZ_API_KEY / XZ_SIGNING_SECRET (scopes / IP allowlist), then run: ${B}vpsbot xzone${R}"; return 1; }
   echo
   local locs
   prompt locs "Locations to sell (comma separated values from the list above; empty = all available)" "$(env_get XZ_LOCATIONS || true)" '^([a-z0-9_,-]{2,200})?$' "Location values like romania,germany separated by commas (or leave empty)."
@@ -814,12 +823,12 @@ xzone_setup() {
   else
     info "Plans are created ${B}inactive${R}: set their hourly price in the bot's admin panel ${B}only after${R} the live test below succeeds."
   fi
-  warn "Hourly servers are paid from your X-Zone credit balance: keep it topped up, and note the order limit (30 per 15 min) and API limit (1000 requests/hour per key)."
+  warn "Orders are billed to your reseller account per its payment mode (keep the payment method/credit valid); note the API rate limit (hourly window per key, see X-RateLimit headers)."
 
   if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then systemctl restart "$SERVICE" && ok "Bot restarted with the new X-Zone settings."; fi
 
   echo
-  warn "The live test orders ONE real hourly server on X-Zone (billed from your credit, cancelled right after)."
+  warn "The live test orders ONE real hourly server on X-Zone (billed to your reseller account, terminated right after)."
   if confirm "Run the live create test now?" n; then
     local out; out="$(mktemp)"
     app_run "npm run --silent xzone:smoke -- create" 2>&1 | tee "$out"
@@ -1279,15 +1288,15 @@ settings_menu() {
   need_root
   is_installed || { err "Not installed."; pause; return; }
   load_meta
-  local keys=(BOT_TOKEN ADMIN_IDS SUPPORT_USERNAME CARD_NUMBER CARD_OWNER MIN_TOPUP MIN_BALANCE_TO_BUY REF_PERCENT VIRT_URL VIRT_API_KEY VIRT_API_PASS VIRT_INSECURE_TLS VIRT_USER_PREFIX VIRT_USER_DOMAIN VIRT_USER_START VPS_HOSTNAME_TEMPLATE CGI_AUTH_URL CGI_APP_CRED_ID CGI_APP_CRED_SECRET CGI_SECURITY_GROUP CGI_REGION CGI_REGION_MAP H3C_AUTH_URL H3C_USERNAME H3C_PASSWORD H3C_PROJECT H3C_USER_DOMAIN H3C_PROJECT_DOMAIN H3C_REGION_MAP H3C_NETWORK H3C_SECURITY_GROUP H3C_VOLUME_TYPE H3C_PRICES VIRTUA_API_KEY VIRTUA_PROJECT VIRTUA_PASSWORD_FIELD VIRTUA_PRICES UPCLOUD_TOKEN UPCLOUD_ZONES UPCLOUD_PASSWORD_MODE UPCLOUD_PRICES XZ_API_KEY XZ_LOCATIONS XZ_PROJECT XZ_PRICES)
-  local labels=("Bot token" "Admin IDs" "Support username" "Card number" "Card owner" "Minimum top-up" "Minimum balance to buy" "Referral percent" "Virtualizor URL" "Virtualizor API key" "Virtualizor API pass" "Self-signed SSL (1/0)" "Panel user e-mail prefix" "Panel user e-mail domain" "First user number" "VPS hostname template" "CGI Keystone URL" "CGI credential ID" "CGI credential secret" "CGI security group" "CGI default region" "CGI location→region map" "3HCloud Keystone URL template ({code})" "3HCloud API username" "3HCloud API password" "3HCloud project" "3HCloud user domain" "3HCloud project domain" "3HCloud location→region map" "3HCloud public network" "3HCloud security group" "3HCloud disk type" "3HCloud flavor prices" "Virtua API key" "Virtua project UUID" "Virtua password field" "Virtua offer prices" "UpCloud API token" "UpCloud zones" "UpCloud password mode" "UpCloud plan prices" "X-Zone API key" "X-Zone locations" "X-Zone project" "X-Zone plan prices")
+  local keys=(BOT_TOKEN ADMIN_IDS SUPPORT_USERNAME CARD_NUMBER CARD_OWNER MIN_TOPUP MIN_BALANCE_TO_BUY REF_PERCENT VIRT_URL VIRT_API_KEY VIRT_API_PASS VIRT_INSECURE_TLS VIRT_USER_PREFIX VIRT_USER_DOMAIN VIRT_USER_START VPS_HOSTNAME_TEMPLATE CGI_AUTH_URL CGI_APP_CRED_ID CGI_APP_CRED_SECRET CGI_SECURITY_GROUP CGI_REGION CGI_REGION_MAP H3C_AUTH_URL H3C_USERNAME H3C_PASSWORD H3C_PROJECT H3C_USER_DOMAIN H3C_PROJECT_DOMAIN H3C_REGION_MAP H3C_NETWORK H3C_SECURITY_GROUP H3C_VOLUME_TYPE H3C_PRICES VIRTUA_API_KEY VIRTUA_PROJECT VIRTUA_PASSWORD_FIELD VIRTUA_PRICES UPCLOUD_TOKEN UPCLOUD_ZONES UPCLOUD_PASSWORD_MODE UPCLOUD_PRICES XZ_API_KEY XZ_SIGNING_SECRET XZ_LOCATIONS XZ_PRICES)
+  local labels=("Bot token" "Admin IDs" "Support username" "Card number" "Card owner" "Minimum top-up" "Minimum balance to buy" "Referral percent" "Virtualizor URL" "Virtualizor API key" "Virtualizor API pass" "Self-signed SSL (1/0)" "Panel user e-mail prefix" "Panel user e-mail domain" "First user number" "VPS hostname template" "CGI Keystone URL" "CGI credential ID" "CGI credential secret" "CGI security group" "CGI default region" "CGI location→region map" "3HCloud Keystone URL template ({code})" "3HCloud API username" "3HCloud API password" "3HCloud project" "3HCloud user domain" "3HCloud project domain" "3HCloud location→region map" "3HCloud public network" "3HCloud security group" "3HCloud disk type" "3HCloud flavor prices" "Virtua API key" "Virtua project UUID" "Virtua password field" "Virtua offer prices" "UpCloud API token" "UpCloud zones" "UpCloud password mode" "UpCloud plan prices" "X-Zone API key" "X-Zone signing secret" "X-Zone locations" "X-Zone plan prices")
   while true; do
     banner; section "Bot settings"
     local i v
     for i in "${!keys[@]}"; do
       v="$(env_get "${keys[$i]}")"
       [[ "${keys[$i]}" == BOT_TOKEN ]] && v="${v%%:*}:••••••••"
-      [[ ( "${keys[$i]}" == VIRT_API_* || "${keys[$i]}" == CGI_APP_CRED_SECRET || "${keys[$i]}" == H3C_PASSWORD || "${keys[$i]}" == VIRTUA_API_KEY || "${keys[$i]}" == UPCLOUD_TOKEN || "${keys[$i]}" == XZ_API_KEY ) && -n "$v" ]] && v="${v:0:4}••••••••"
+      [[ ( "${keys[$i]}" == VIRT_API_* || "${keys[$i]}" == CGI_APP_CRED_SECRET || "${keys[$i]}" == H3C_PASSWORD || "${keys[$i]}" == VIRTUA_API_KEY || "${keys[$i]}" == UPCLOUD_TOKEN || "${keys[$i]}" == XZ_API_KEY || "${keys[$i]}" == XZ_SIGNING_SECRET ) && -n "$v" ]] && v="${v:0:4}••••••••"
       printf "   ${CYN}%d${R}  %-24s ${D}%s${R}\n" "$((i + 1))" "${labels[$i]}" "$v"
     done
     printf "   ${CYN}e${R}  Edit .env.local in nano\n"
@@ -1305,7 +1314,7 @@ settings_menu() {
       [0-9]|[1-9][0-9])
         (( c >= 1 && c <= ${#keys[@]} )) || continue
         local k="${keys[$((c - 1))]}" nv
-        if [[ "$k" == CGI_APP_CRED_SECRET || "$k" == H3C_PASSWORD || "$k" == VIRTUA_API_KEY || "$k" == UPCLOUD_TOKEN || "$k" == XZ_API_KEY ]]; then prompt_secret nv "New value for ${labels[$((c - 1))]} (hidden)"; env_put "$k" "$nv"
+        if [[ "$k" == CGI_APP_CRED_SECRET || "$k" == H3C_PASSWORD || "$k" == VIRTUA_API_KEY || "$k" == UPCLOUD_TOKEN || "$k" == XZ_API_KEY || "$k" == XZ_SIGNING_SECRET ]]; then prompt_secret nv "New value for ${labels[$((c - 1))]} (hidden)"; env_put "$k" "$nv"
         else prompt nv "New value for ${labels[$((c - 1))]}" "" '.+' "Cannot be empty."; env_set "$k" "$nv"; fi
         systemctl restart "$SERVICE" && ok "Saved and restarted."
         [[ "$k" == BOT_TOKEN ]] && do_webhook
