@@ -23,7 +23,7 @@ async function main() {
   await query("DELETE FROM users WHERE id IN (900, 901)");
   await query("INSERT INTO users (id, balance) VALUES (901, 5000000)");
   await query("DELETE FROM bandwidth_prices");
-  await seedCatalog({ paris: "r1", nl: "r1", lv: "r2", lv2: "r1", fi: "r1" });
+  await seedCatalog({ paris: "r1", nl: "r1", lv: "r2", lv2: "r1", fi: "r1" }, { bandwidth: false });
 
   const bot = getBot();
   const out: { method: string; payload: any }[] = [];
@@ -85,7 +85,7 @@ async function main() {
   });
 
   t("بیش از ۶ کشور: ۵ کشور + «سایر کشورها...»؛ صفحه‌ی دوم بقیه را نشان می‌دهد", async () => {
-    await seedCatalog({ paris: "r1", nl: "r1", lv: "r2", lv2: "r1", fi: "r1", hk: "r1", us: "r1", de: "r1", gb: "r1" });
+    await seedCatalog({ paris: "r1", nl: "r1", lv: "r2", lv2: "r1", fi: "r1", hk: "r1", us: "r1", de: "r1", gb: "r1" }, { bandwidth: false });
     await cb("dc:cgi");
     assert.equal(rb().length, 6);
     assert.deepEqual(rb().slice(0, 5).map((b) => b.data), ["cg:c:fi", "cg:c:nl", "cg:c:lv", "cg:c:de", "cg:c:fr"]);
@@ -127,35 +127,42 @@ async function main() {
     ]);
   });
 
-  t("انتخاب سرور: فیلتر هسته/رم، جدول (هارد/رم/هسته/قیمت ماهانه)، دکمه‌ی خرید هر پلن، سرعت پورت، ریست و تغییر لوکیشن", async () => {
+  t("انتخاب سرور: فیلتر «همه» + هسته/رم، جدول (هارد/منابع/قیمت ماهانه)، دکمه‌ی خرید هر پلن، راهنمای خرید، ریست و تغییر لوکیشن", async () => {
     await cb("cg:p:cgi_fi:0:0");
     const p1 = await planId("hostvds-1"), p2 = await planId("hostvds-2");
     assert.ok(html().includes("<h3>⚡ انتخاب سرور — CGI</h3>"));
     assert.ok(plain().includes("لوکیشن: 🇫🇮 Helsinki | 2 سرور فعال"));
-    assert.ok(html().includes("<table bordered compact><tr><th>هارد</th><th>رم</th><th>هسته</th><th>قیمت ماهانه</th></tr><tr><td>10GB SSD</td><td>1GB</td><td>1 هسته</td><td>2,270,880 ت</td></tr></table>"));
+    assert.ok(html().includes("<table bordered compact><tr><th>هارد</th><th>منابع (هسته / رم)</th><th>قیمت ماهانه</th></tr><tr><td>10GB SSD</td><td>1 هسته / 1GB</td><td>2,270,880 ت</td></tr></table>"));
     assert.ok(html().includes("<td>3,600,000 ت</td>"));
     assert.equal((html().match(/<th>قیمت ماهانه<\/th>/g) ?? []).length, 1); // سرستون فقط یک بار
     const buy1 = rb().find((b) => b.data === `cg:o:cgi_fi:${p1}`)!;
     assert.deepEqual([buy1.text, buy1.style], ["🛒 خرید پلن 1C - 1GB (2,270,880 ت)", "success"]);
     assert.ok(rb().some((b) => b.data === `cg:o:cgi_fi:${p2}`));
     assert.ok(!plain().includes("highload")); // غیرفعال
-    assert.ok(plain().includes("🚀 سرعت پورت همه سرورها: 1 Gbps"));
+    assert.ok(plain().includes("💡 برای خرید هر سرور، روی دکمه خرید در جدول کلیک کنید."));
+    // فیلترها: «همه» انتخاب‌شده آبی با 🔘؛ بقیه‌ی مقدارها موجودند
+    assert.deepEqual([rbBy("همه 🔘")?.style, rbBy("همه 🔘")?.data], ["primary", "cg:p:cgi_fi:0:0"]);
+    assert.ok(rb().some((b) => b.text === "همه" && b.data === "cg:p:cgi_fi:0:0")); // «همه»ی رم (انتخاب‌نشده)
     assert.ok(rb().some((b) => b.text === "🔄 ریست فیلترها" && b.data === "cg:p:cgi_fi:0:0"));
     assert.ok(rb().some((b) => b.text === "🌍 تغییر لوکیشن / کشور" && b.data === "cg:cl"));
     assert.deepEqual(labels(), [["🏢 بازگشت به لیست دیتاسنترها"]]);
   });
 
-  t("فیلتر: انتخاب رم = دکمه‌ی آبی (primary) که با کلیک دوباره برداشته می‌شود؛ فقط پلن‌های مطابق نمایش داده می‌شود", async () => {
+  t("فیلتر: انتخاب مقدار = دکمه‌ی سبز با 🔘 (کلیک دوباره = «همه»)؛ مقدار بدون سرور بی‌رنگ و بدون اثر؛ شمارنده تابع فیلتر", async () => {
     await cb("cg:p:cgi_fi:0:2"); // رم ۲GB ← فقط hostvds-2
-    const sel = rbBy("✓ 2GB")!;
-    assert.equal(sel.style, "primary");
-    assert.equal(sel.data, "cg:p:cgi_fi:0:0"); // کلیک دوباره = برداشتن فیلتر
+    const sel = rbBy("2GB 🔘")!;
+    assert.equal(sel.style, "success");
+    assert.equal(sel.data, "cg:p:cgi_fi:0:0"); // کلیک دوباره = همه
+    assert.deepEqual([rbBy("همه 🔘")?.style, rbBy("همه 🔘")?.data], ["primary", "cg:p:cgi_fi:0:2"]); // «همه»ی هسته انتخاب است (با حفظ فیلتر رم)
+    assert.ok(plain().includes("1 سرور فعال"));
     assert.ok(plain().includes("3,600,000 ت") && !plain().includes("2,270,880 ت"));
     await cb("cg:p:cgi_fi:1:0"); // هسته‌ی ۱ ← هر دو پلن
-    assert.equal(rbBy("✓ 1")!.style, "primary");
-    assert.ok(plain().includes("3,600,000 ت") && plain().includes("2,270,880 ت"));
-    await cb("cg:p:cgi_fi:4:0"); // هسته‌ی ۴ ← هیچ
-    assert.ok(plain().includes("هیچ سروری با این فیلتر پیدا نشد"));
+    assert.equal(rbBy("1 🔘")!.style, "success");
+    assert.ok(plain().includes("2 سرور فعال") && plain().includes("3,600,000 ت") && plain().includes("2,270,880 ت"));
+    await cb("cg:x");
+    assert.equal(toast(), "با فیلتر انتخاب‌شده سروری با این مقدار وجود ندارد.");
+    await cb("cg:p:cgi_fi:4:0"); // هسته‌ی ۴ ← مقدار اصلاً وجود ندارد
+    assert.ok(plain().includes("هیچ سروری با این فیلتر پیدا نشد") && plain().includes("0 سرور فعال"));
     assert.ok(rbBy("🔄 ریست فیلترها"));
   });
 

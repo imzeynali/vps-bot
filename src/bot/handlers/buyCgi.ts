@@ -3,6 +3,7 @@ import type { BotContext } from "../context";
 import { config, query, queryOne } from "@/core";
 import { cgiCatalog } from "@/datacenters/cgi";
 import { COUNTRY_ORDER, FAMILIES, OTHER_FAMILY, ccOfKey, familyOfImage, metaOf, prettyImage } from "@/datacenters/cgi/geo";
+import { fmt } from "../helpers";
 import { registerRichBuy, type FlowAdapter, type FlowLoc, type FlowOs, type FlowPlan } from "./richBuy";
 
 /**
@@ -11,7 +12,6 @@ import { registerRichBuy, type FlowAdapter, type FlowLoc, type FlowOs, type Flow
  *  - پلن/سیستم‌عاملی که فلور/ایمیجش در ریجن نیست نمایش داده نمی‌شود؛ شبکه خودکار (هر رنج دارای آی‌پی آزاد).
  */
 const mbps = () => config.cgi.defaultMbps;
-const speedText = () => (mbps() >= 1000 ? `${mbps() / 1000} Gbps` : `${mbps()} Mbps`);
 
 const toLoc = (r: { key: string; title: string; dc_ref: string }): FlowLoc => ({ ...r, cc: ccOfKey(r.key) ?? "xx" });
 type Row = Omit<FlowPlan, "hourly" | "monthly"> & { t_hourly: number; t_monthly: number | null };
@@ -32,7 +32,13 @@ const adapter: FlowAdapter = {
   other: OTHER_FAMILY,
   countryOrder: COUNTRY_ORDER,
   country: (cc) => metaOf(cc),
-  footer: () => `🚀 سرعت پورت همه سرورها: ${speedText()}`,
+  allFilters: true, // فیلتر «همه» + 🔘
+  table: {
+    head: ["هارد", "منابع (هسته / رم)", "قیمت ماهانه"],
+    cells: (p) => [`${p.disk_gb}GB SSD`, `${p.cpu} هسته / ${p.ram_gb}GB`, `${fmt(p.monthly ?? Math.round(p.hourly * 720))} ت`],
+    buyLabel: (p) => `🛒 خرید پلن ${p.cpu}C - ${p.ram_gb}GB (${fmt(p.monthly ?? Math.round(p.hourly * 720))} ت)`,
+  },
+  footer: () => "💡 <i>برای خرید هر سرور، روی دکمه خرید در جدول کلیک کنید.</i>",
   purchaseMeta: (label) => ({ bandwidth: mbps(), label }), // شبکه: هر رنج دارای آی‌پی آزاد (خودکار)؛ قیمت از ردیف پهنای باند
 
   async locations() {

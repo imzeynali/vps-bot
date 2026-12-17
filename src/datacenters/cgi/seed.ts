@@ -14,7 +14,23 @@ interface Flavor { id: string; name: string; vcpus: number; ram: number; disk: n
 interface Image { id: string; name: string; status: string }
 
 /** قیمت‌های اولیه‌ی فروش (تومان). ماهانه = ساعتی × ۷۲۰. بعداً از پنل مدیریت قابل تغییر است. */
-const DEFAULT_PRICES: Record<string, number> = { "hostvds-1": 1386, "hostvds-2": 2400, "hostvds-4": 4801 };
+/**
+ * پلن‌های burstable (خانواده‌ی hostvds-*؛ highload-* و بقیه شامل نمی‌شوند) تا ۴ هسته.
+ * کلید = «هسته-رم(GB)-دیسک(GB)» (نام فلور در ریجن‌ها فرق می‌کند، مشخصات ثابت است)؛ مقدار = قیمت ماهانه‌ی فروش (تومان).
+ * ساعتی = ماهانه ÷ ۷۲۰ (گرد). فلورِ burstable با مشخصاتی که اینجا نیست ساخته می‌شود ولی غیرفعال و بدون قیمت می‌ماند.
+ */
+export const BURST_MAX_CORES = 4;
+export const BURST_MONTHLY: Record<string, number> = {
+  "1-1-10": 938_000,
+  "1-2-20": 1_506_000,
+  "1-4-30": 2_258_000,
+  "2-4-40": 2_634_000,
+  "2-8-50": 4_144_000,
+  "2-8-80": 4_900_000,
+  "3-8-80": 5_656_000,
+};
+const isBurstable = (f: Flavor) => /^hostvds-/i.test(f.name) && f.vcpus <= BURST_MAX_CORES;
+const burstMonthly = (f: Flavor): number | undefined => (isBurstable(f) ? BURST_MONTHLY[`${f.vcpus}-${Math.max(1, Math.round(f.ram / 1024))}-${f.disk}`] : undefined);
 
 const OS_RULES: Array<{ image: string; key: string; name: string }> = [
   { image: "Ubuntu-20.04-amd64", key: "cg_ubuntu_2004", name: "UBUNTU 20" },
@@ -42,7 +58,12 @@ export interface SeedResult {
   locations: { active: string[]; inactive: string[] };
 }
 
-export async function seedCatalog(regionMap: Record<string, string> = parseRegionMap(process.env.CGI_REGION_MAP)): Promise<SeedResult> {
+/**
+ * opts.force: قیمت‌های burstable را حتی اگر قبلاً ثبت شده باشند به مقدار جدول بالا برمی‌گرداند.
+ * opts.bandwidth (پیش‌فرض true): برای سرعت پورت پیش‌فرض (CGI_DEFAULT_MBPS) ردیف bandwidth_prices هم می‌سازد تا پلن در منوی خرید دیده شود.
+ */
+export async function seedCatalog(regionMap: Record<string, string> = parseRegionMap(process.env.CGI_REGION_MAP), opts: { force?: boolean; bandwidth?: boolean } = {}): Promise<SeedResult> {
+  const force = !!opts.force, withBandwidth = opts.bandwidth !== false;
   // ── پلن‌ها (فلورها از ریجن پیش‌فرض؛ نام‌ها در همه‌ی ریجن‌ها یکسان است) ──
   const fl = (await call<{ flavors: Array<Record<string, any>> }>("compute", "GET", "/flavors/detail")).json.flavors;
   const flavors: Flavor[] = fl
@@ -65,10 +86,19 @@ export async function seedCatalog(regionMap: Record<string, string> = parseRegio
       ))!;
       created++;
     }
-    const price = DEFAULT_PRICES[f.name];
-    if (price && plan.hourly_price === 0) {
-      await query("UPDATE plans SET hourly_price=$2, monthly_price=$3, active=TRUE WHERE id=$1", [plan.id, price, price * 720]);
-      activated++;
+    const monthly = burstMonthly(f);
+    if (monthly) {
+      const hourly = Math.round(monthly / 720);
+      if (force || plan.hourly_price === 0) {
+        await query("UPDATE plans SET hourly_price=$2, monthly_price=$3, active=TRUE WHERE id=$1", [plan.id, hourly, monthly]);
+        activated++;
+      }
+      // قیمت سرعت پورت پیش‌فرض (منوی خرید از bandwidth_prices می‌خواند)؛ بدون force قیمتی که ادمین گذاشته دست نمی‌خورد
+      if (withBandwidth) await query(
+        `INSERT INTO bandwidth_prices (plan_id, mbps, hourly_price, monthly_price, active) VALUES ($1,$2,$3,$4,TRUE)
+         ON CONFLICT (plan_id, mbps) DO ${force ? "UPDATE SET hourly_price=EXCLUDED.hourly_price, monthly_price=EXCLUDED.monthly_price, active=TRUE" : "NOTHING"}`,
+        [plan.id, config.cgi.defaultMbps, hourly, monthly],
+      );
     }
   }
 

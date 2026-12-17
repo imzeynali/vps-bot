@@ -82,6 +82,11 @@ export async function startMockOS(): Promise<MockOS> {
             : [
               { id: "FLV-1", name: "hostvds-1", vcpus: 1, ram: 1024, disk: 10, "os-flavor-access:is_public": true },
               { id: "FLV-2", name: "hostvds-2", vcpus: 1, ram: 2048, disk: 20, "os-flavor-access:is_public": true },
+
+
+
+
+
               { id: "FLV-HL", name: "highload-1", vcpus: 1, ram: 4096, disk: 30, "os-flavor-access:is_public": true },
               { id: "FLV-0", name: "nodisk", vcpus: 1, ram: 512, disk: 0, "os-flavor-access:is_public": true },
             ] });

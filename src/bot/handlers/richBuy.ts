@@ -42,6 +42,8 @@ export interface FlowAdapter {
   footer?: () => string | null | Promise<string | null>;
   /** ستون «پلن» در جدول و برچسب دکمه‌ی خرید (وقتی چند پلن مشخصات یکسان دارند) */
   named?: boolean;
+  /** true = فیلتر هسته/رم با دکمه‌ی «همه» + نشانگر 🔘 + کم‌رنگ شدن گزینه‌های بدون سرور؛ شمارنده‌ی «سرور فعال» تابع فیلتر است */
+  allFilters?: boolean;
   /** true = مرحله‌ی انتخاب کشور/لوکیشن حذف می‌شود و ورود از منوی دیتاسنترها مستقیم به «انتخاب سرور» می‌رود (وقتی دیتاسنتر یک لوکیشن دارد) */
   direct?: boolean;
   /** قبل از نمایش ورودی دیتاسنتر اجرا می‌شود (مثلاً تکمیل خودکار کاتالوگ) */
@@ -161,15 +163,24 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
     const rows = all.filter((p) => (!cores || p.cpu === cores) && (!ram || p.ram_gb === ram));
     const pages = Math.max(1, Math.ceil(rows.length / PAGE));
     const pg = Math.min(Math.max(page, 0), pages - 1);
-    const filterBtns = (vals: number[], cur: number, mk: (v: number) => string, to: (v: number) => string): Block[] =>
-      chunk(vals, 8).map((b): Block => ({ t: "btns", btns: b.map((v) => btn(`${v === cur ? "✓ " : ""}${mk(v)}`, to(v === cur ? 0 : v), v === cur ? "primary" : undefined)) }));
+    const filterBtns = (vals: number[], cur: number, mk: (v: number) => string, to: (v: number) => string, avail: Set<number>): Block[] => {
+      if (!A.allFilters) {
+        return chunk(vals, 8).map((b): Block => ({ t: "btns", btns: b.map((v) => btn(`${v === cur ? "✓ " : ""}${mk(v)}`, to(v === cur ? 0 : v), v === cur ? "primary" : undefined)) }));
+      }
+      // «همه» + مقدارها: همه‌ی انتخاب‌شده آبی، مقدار انتخاب‌شده سبز، گزینه‌ی بدون سرور (با فیلتر دیگر) بی‌رنگ و بدون اثر
+      const items = [btn(`همه${cur === 0 ? " 🔘" : ""}`, to(0), cur === 0 ? "primary" : undefined),
+        ...vals.map((v) => (v === cur ? btn(`${mk(v)} 🔘`, to(0), "success") : avail.has(v) ? btn(mk(v), to(v)) : btn(mk(v), `${P}:x`)))];
+      return chunk(items, 8).map((b): Block => ({ t: "btns", btns: b }));
+    };
+    const coreAvail = new Set(all.filter((p) => !ram || p.ram_gb === ram).map((p) => p.cpu));
+    const ramAvail = new Set(all.filter((p) => !cores || p.cpu === cores).map((p) => p.ram_gb));
     const blocks: Block[] = [
       { t: "h", text: `⚡ انتخاب سرور — ${A.title}` },
-      { t: "p", html: `لوکیشن: ${esc(loc.title)} | ${all.length} سرور فعال` },
+      { t: "p", html: `لوکیشن: ${esc(loc.title)} | ${A.allFilters ? rows.length : all.length} سرور فعال` },
       { t: "p", html: "⚡ تعداد هسته پردازنده:" },
-      ...filterBtns(coreList, cores, (v) => String(v), (v) => `${P}:p:${loc.key}:${v}:${ram}`),
+      ...filterBtns(coreList, cores, (v) => String(v), (v) => `${P}:p:${loc.key}:${v}:${ram}`, coreAvail),
       { t: "p", html: "🧠 میزان حافظه رم:" },
-      ...filterBtns(ramList, ram, (v) => `${v}GB`, (v) => `${P}:p:${loc.key}:${cores}:${v}`),
+      ...filterBtns(ramList, ram, (v) => `${v}GB`, (v) => `${P}:p:${loc.key}:${cores}:${v}`, ramAvail),
     ];
     if (rows.length === 0) blocks.push({ t: "p", html: "هیچ سروری با این فیلتر پیدا نشد؛ فیلترها را ریست کنید." });
     rows.slice(pg * PAGE, (pg + 1) * PAGE).forEach((p, i) => {
@@ -192,6 +203,7 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
     blocks.push({ t: "btns", btns: [btn("🔄 ریست فیلترها", `${P}:p:${loc.key}:0:0`), ...(A.direct ? [] : [btn("🌍 تغییر لوکیشن / کشور", `${P}:cl`)])] });
     await showRich(ctx, blocks, { kb: backDc() });
   }
+  bot.callbackQuery(`${P}:x`, (ctx) => alert(ctx, "با فیلتر انتخاب‌شده سروری با این مقدار وجود ندارد."));
   bot.callbackQuery(re("p:([\\w-]+):(\\d+):(\\d+)(?::(\\d+))?"), (ctx) => showPlans(ctx, ctx.match[1]!, Number(ctx.match[2]), Number(ctx.match[3]), Number(ctx.match[4] ?? 0)));
 
   // ── ۴) انتخاب توزیع سیستم‌عامل ──

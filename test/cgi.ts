@@ -349,12 +349,12 @@ async function main() {
     await query("DELETE FROM os_templates WHERE datacenter='cgi'");
     await query("DELETE FROM locations WHERE datacenter='cgi'");
     await query("INSERT INTO os_templates (key,name,osid,datacenter,dc_ref,active) VALUES ('cg_debian_12','Debian 12',0,'cgi','x',TRUE)"); // قدیمی؛ باید غیرفعال شود
-    const a = await seedCatalog({ paris: "r2", fi: "r1" });
+    const a = await seedCatalog({ paris: "r2", fi: "r1" }, { bandwidth: false });
     const plans = await query<any>("SELECT name, hourly_price, monthly_price, active, dc_ref FROM plans WHERE datacenter='cgi' ORDER BY ram_mb");
     const byName = Object.fromEntries(plans.map((p) => [p.name, p]));
     assert.equal(a.plans.created, 3); // hostvds-1، hostvds-2، highload-1 (فلور بدون دیسک نادیده)
-    assert.deepEqual([byName["hostvds-1"].hourly_price, byName["hostvds-1"].monthly_price, byName["hostvds-1"].active], [1386, 997920, true]);
-    assert.deepEqual([byName["hostvds-2"].hourly_price, byName["hostvds-2"].monthly_price], [2400, 1728000]);
+    assert.deepEqual([byName["hostvds-1"].hourly_price, byName["hostvds-1"].monthly_price, byName["hostvds-1"].active], [1303, 938000, true]);
+    assert.deepEqual([byName["hostvds-2"].hourly_price, byName["hostvds-2"].monthly_price], [2092, 1506000]);
     assert.equal(byName["highload-1"].active, false); // قیمت پیش‌فرض ندارد ← غیرفعال
     assert.equal(byName["hostvds-1"].dc_ref, "hostvds-1"); // نام، نه UUID
     const oses = await query<any>("SELECT key, name, dc_ref, active FROM os_templates WHERE datacenter='cgi' ORDER BY key");
@@ -371,14 +371,14 @@ async function main() {
     assert.equal(locs.find((l) => l.key === "cgi_lv").active, false); // نگاشت ندارد ← غیرفعال
     // ادمین قیمت را عوض می‌کند؛ seed دوباره چیزی را بازنویسی نمی‌کند
     await query("UPDATE plans SET hourly_price=999 WHERE name='hostvds-1'");
-    const b = await seedCatalog({ paris: "r2", fi: "r1" });
+    const b = await seedCatalog({ paris: "r2", fi: "r1" }, { bandwidth: false });
     assert.equal(b.plans.created, 0);
     assert.equal((await queryOne<any>("SELECT hourly_price FROM plans WHERE name='hostvds-1'"))!.hourly_price, 999);
     // نگاشت لاتویا بعداً اضافه می‌شود ← فعال می‌شود
-    await seedCatalog({ lv: "r2" });
+    await seedCatalog({ lv: "r2" }, { bandwidth: false });
     assert.equal((await queryOne<any>("SELECT active FROM locations WHERE key='cgi_lv'"))!.active, true);
     // کدهای جدید: چند لوکیشن برای یک کشور (Riga 1/2) و شهر دلخواه (us=ریجن:Dallas)
-    const c = await seedCatalog({ lv: "r1", lv2: "r2", us: "r1:Dallas", us2: "r2:Fremont", zz: "r1" });
+    const c = await seedCatalog({ lv: "r1", lv2: "r2", us: "r1:Dallas", us2: "r2:Fremont", zz: "r1" }, { bandwidth: false });
     const t = Object.fromEntries((await query<any>("SELECT key, title, dc_ref, active FROM locations WHERE datacenter='cgi'")).map((l) => [l.key, l]));
     assert.equal(t.cgi_lv.title, "🇱🇻 Riga 1");
     assert.equal(t.cgi_lv2.title, "🇱🇻 Riga 2");
