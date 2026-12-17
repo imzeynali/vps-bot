@@ -2,7 +2,7 @@ import type { Bot } from "grammy";
 import type { BotContext } from "../context";
 import { query, queryOne } from "@/core";
 import { FAMILIES, OTHER_FAMILY, COUNTRY_ORDER, familyOfLabel, metaOf } from "@/datacenters/cgi/geo";
-import { ensureRespinaCatalog } from "@/datacenters/virtualizor/respina";
+import { ensureFanavaCatalog, ensurePishgamanCatalog, ensureRespinaCatalog } from "@/datacenters/virtualizor/iranCatalog";
 import { fmt, ramLabel } from "../helpers";
 import { registerRichBuy, type FlowAdapter, type FlowLoc, type FlowOs, type FlowPlan } from "./richBuy";
 
@@ -21,11 +21,27 @@ const toPlan = (r: Row): FlowPlan => ({ ...r, hourly: r.t_hourly, monthly: r.t_m
 const toLoc = (r: LocRow): FlowLoc => ({ ...r, cc: "ir" });
 
 const trafficOf = (p: FlowPlan) => Number((p as unknown as { dc_data?: { traffic_gb?: number } | null }).dc_data?.traffic_gb) || 10;
-async function trafficPrice(): Promise<number> {
-  const r = await queryOne<{ value: string }>("SELECT value FROM settings WHERE key='traffic_price_toman'").catch(() => null);
-  const n = Number(r?.value);
-  return Number.isFinite(n) && n > 0 ? n : 1050;
+/** قیمت هر گیگ ترافیک (تومان): settings.traffic_price_<id> ← settings.traffic_price_toman ← پیش‌فرض همان دیتاسنتر */
+async function trafficPrice(id: string, def: number): Promise<number> {
+  for (const k of [`traffic_price_${id}`, "traffic_price_toman"]) {
+    const r = await queryOne<{ value: string }>("SELECT value FROM settings WHERE key=$1", [k]).catch(() => null);
+    const n = Number(r?.value);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return def;
 }
+
+/** جدول و ورودی مستقیم (بدون کشور) مشترک دیتاسنترهای «پلن‌نام‌دار» */
+const tableExtra = (id: string, defTraffic: number, prepare: () => Promise<void>): Partial<FlowAdapter> => ({
+  direct: true,
+  prepare,
+  table: {
+    head: ["پلن", "رم", "هسته", "هارد", "ترافیک", "ساعتی", "روزانه"],
+    cells: (p) => [p.name, ramLabel(p).replace(/G$/, "GB"), String(p.cpu), `${p.disk_gb}GB`, `${trafficOf(p)}GB`, `${fmt(p.hourly)} ت`, `${fmt(p.hourly * 24)} ت`],
+    buyLabel: (p) => `🛒 خرید ${p.name} (${fmt(p.hourly)} ت / ساعت)`,
+  },
+  footer: async () => `ترافیک: ${fmt(await trafficPrice(id, defTraffic))} تومان به ازای هر گیگ؛ دانلود و آپلود رایگان`,
+});
 
 function iranAdapter(id: string, prefix: string, title: string, extra: Partial<FlowAdapter> = {}): FlowAdapter {
   const PLAN_SQL = `SELECT p.*, p.hourly_price AS t_hourly, p.monthly_price AS t_monthly FROM plans p
@@ -68,18 +84,9 @@ function iranAdapter(id: string, prefix: string, title: string, extra: Partial<F
   };
 }
 
-export const pishgamanAdapter = iranAdapter("pishgaman", "pg", "Pishgaman");
-export const fanavaAdapter = iranAdapter("fanava", "fn", "Fanava");
-export const respinaAdapter = iranAdapter("respina", "rs", "Respina", {
-  direct: true,
-  prepare: ensureRespinaCatalog, // لوکیشن/پلن‌های Mini·Micro·Medium·Small و اتصال به Planهای s1..s4 پنل
-  table: {
-    head: ["پلن", "رم", "هسته", "هارد", "ترافیک", "ساعتی", "روزانه"],
-    cells: (p) => [p.name, ramLabel(p).replace(/G$/, "GB"), String(p.cpu), `${p.disk_gb}GB`, `${trafficOf(p)}GB`, `${fmt(p.hourly)} ت`, `${fmt(p.hourly * 24)} ت`],
-    buyLabel: (p) => `🛒 خرید ${p.name} (${fmt(p.hourly)} ت / ساعت)`,
-  },
-  footer: async () => `ترافیک: ${fmt(await trafficPrice())} تومان به ازای هر گیگ؛ دانلود و آپلود رایگان`,
-});
+export const pishgamanAdapter = iranAdapter("pishgaman", "pg", "Pishgaman", tableExtra("pishgaman", 1000, ensurePishgamanCatalog));
+export const fanavaAdapter = iranAdapter("fanava", "fn", "Fanava", tableExtra("fanava", 1095, ensureFanavaCatalog));
+export const respinaAdapter = iranAdapter("respina", "rs", "Respina", tableExtra("respina", 1050, ensureRespinaCatalog));
 
 export function registerBuyIran(bot: Bot<BotContext>) {
   for (const a of [pishgamanAdapter, respinaAdapter, fanavaAdapter]) registerRichBuy(bot, a);
