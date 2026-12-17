@@ -44,6 +44,8 @@ export interface FlowAdapter {
   named?: boolean;
   /** true = مرحله‌ی انتخاب کشور/لوکیشن حذف می‌شود و ورود از منوی دیتاسنترها مستقیم به «انتخاب سرور» می‌رود (وقتی دیتاسنتر یک لوکیشن دارد) */
   direct?: boolean;
+  /** قبل از نمایش ورودی دیتاسنتر اجرا می‌شود (مثلاً تکمیل خودکار کاتالوگ) */
+  prepare?: () => Promise<void>;
   /** جدول اختصاصی سرورها (به‌جای ستون‌های پیش‌فرض): سرستون، خانه‌های هر پلن و متن دکمه‌ی خرید */
   table?: { head: string[]; cells(p: FlowPlan): string[]; buyLabel(p: FlowPlan): string };
   purchaseMeta(label: string): { bandwidth?: number; label: string; network?: string };
@@ -118,9 +120,10 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
     const dc = getDatacenter(A.id);
     if (!dc || !(await isEnabled(dc.id))) return alert(ctx, "دیتاسنتر نامعتبر");
     if (!(await isPurchasable(dc))) return alert(ctx, `دیتاسنتر ${A.title} به‌زودی فعال می‌شود.`);
+    await A.prepare?.().catch((e) => console.error(`${A.id} prepare failed`, e));
     if (A.direct) {
       const locs = await A.locations();
-      if (locs.length === 1) return showPlans(ctx, locs[0]!.key, 0, 0, 0); // مستقیم ← انتخاب سرور
+      if (locs.length >= 1) return showPlans(ctx, locs[0]!.key, 0, 0, 0); // مستقیم ← انتخاب سرور
     }
     await showCountries(ctx);
   });

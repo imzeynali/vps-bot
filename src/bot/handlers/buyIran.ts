@@ -2,6 +2,7 @@ import type { Bot } from "grammy";
 import type { BotContext } from "../context";
 import { query, queryOne } from "@/core";
 import { FAMILIES, OTHER_FAMILY, COUNTRY_ORDER, familyOfLabel, metaOf } from "@/datacenters/cgi/geo";
+import { ensureRespinaCatalog } from "@/datacenters/virtualizor/respina";
 import { fmt, ramLabel } from "../helpers";
 import { registerRichBuy, type FlowAdapter, type FlowLoc, type FlowOs, type FlowPlan } from "./richBuy";
 
@@ -11,6 +12,7 @@ import { registerRichBuy, type FlowAdapter, type FlowLoc, type FlowOs, type Flow
  * با پنل Virtualizor انجام می‌شود (locations.serid = نود، os_templates.osid = قالب، plans.virt_plid اختیاری).
  *  - Pishgaman و Fanava: مثل بقیه‌ی دیتاسنترها ← کشور ← سرور ← توزیع ← نسخه ← نام ← دوره ← ساخت
  *  - Respina: مرحله‌ی کشور حذف است؛ مستقیم «انتخاب سرور» با جدول (رم، هسته، هارد، ترافیک، قیمت ساعتی و روزانه)
+ * پلن‌های Respina خودکار ساخته می‌شوند (Micro/Mini/Small/Medium) و به Planهای s1..s4 پنل وصلند.
  * ترافیک هر پلن از plans.dc_data.traffic_gb (پیش‌فرض ۱۰) و قیمت هر گیگ ترافیک اضافه از settings.traffic_price_toman (پیش‌فرض ۱٬۰۵۰).
  */
 type LocRow = { key: string; title: string; dc_ref: string };
@@ -70,6 +72,7 @@ export const pishgamanAdapter = iranAdapter("pishgaman", "pg", "Pishgaman");
 export const fanavaAdapter = iranAdapter("fanava", "fn", "Fanava");
 export const respinaAdapter = iranAdapter("respina", "rs", "Respina", {
   direct: true,
+  prepare: ensureRespinaCatalog, // لوکیشن/پلن‌های Mini·Micro·Medium·Small و اتصال به Planهای s1..s4 پنل
   table: {
     head: ["پلن", "رم", "هسته", "هارد", "ترافیک", "ساعتی", "روزانه"],
     cells: (p) => [p.name, ramLabel(p).replace(/G$/, "GB"), String(p.cpu), `${p.disk_gb}GB`, `${trafficOf(p)}GB`, `${fmt(p.hourly)} ت`, `${fmt(p.hourly * 24)} ت`],
