@@ -103,6 +103,7 @@ async function main() {
   const html = () => (lastRich()?.payload.rich_message.html as string) ?? "";
   const plain = () => html().replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/&amp;/g, "&").trim();
   const rb = () => [...html().matchAll(/<tg-button type="callback_data" data="([^"]*)"(?: style="(\w+)")?>([^<]*)<\/tg-button>/g)].map((m) => ({ data: m[1]!, style: m[2], text: m[3]!.replace(/&amp;/g, "&") }));
+  const rbBy = (text: string) => rb().find((b) => b.text === text);
   const last = () => [...out].reverse().find((o) => o.method === "sendMessage" || o.method === "editMessageText");
   const labels = () => ((last()?.payload.reply_markup?.inline_keyboard ?? []) as any[][]).map((r) => r.map((b) => b.text));
   const toast = () => out.find((o) => o.method === "answerCallbackQuery")?.payload.text as string | undefined;
@@ -173,12 +174,16 @@ async function main() {
     assert.ok(plain().includes("🇬🇧 London #1"));
   });
 
-  t("سرورها: ستون «پلن»، دکمه‌ی خرید با نام پلن، ۱۵ پلن در صفحه + صفحه‌ی بعد/قبل، فیلتر هسته/رم", async () => {
+  t("سرورها: بدون ستون «پلن»، دکمه‌ی خرید با مشخصات، فیلتر «همه»، ۱۵ پلن در صفحه + صفحه‌ی بعد/قبل، فیلتر هسته/رم", async () => {
     await cb("uc:p:up_nl-ams1:0:0");
-    assert.ok(html().includes("<tr><th>پلن</th><th>هارد</th><th>رم</th><th>هسته</th><th>قیمت ماهانه</th></tr>"));
+    assert.ok(html().includes("<tr><th>هارد</th><th>رم</th><th>هسته</th><th>قیمت ماهانه</th></tr>"));
     assert.equal((html().match(/🛒 خرید /g) ?? []).length, 15);
     assert.ok(plain().includes("صفحه 1 از 2 (20 سرور)"));
-    const buy = rb().find((b) => b.text.startsWith("🛒 خرید 1xCPU-1GB "))!;
+    assert.ok(!html().includes("<th>پلن</th>"));
+    assert.deepEqual([rbBy("همه 🔘")?.style, rbBy("همه 🔘")?.data], ["primary", "uc:p:up_nl-ams1:0:0"]);
+    const buyId = (await planRow("1xCPU-1GB")).id;
+    const buy = rb().find((b) => b.data === `uc:o:up_nl-ams1:${buyId}`)!;
+    assert.ok(buy.text.startsWith("🛒 خرید پلن 1C - 1GB "));
     assert.equal(buy.style, "success");
     assert.equal(buy.data, `uc:o:up_nl-ams1:${(await planRow("1xCPU-1GB")).id}`);
     assert.ok(buy.text.includes(`(${(4321 * 720).toLocaleString("en-US")} ت)`));

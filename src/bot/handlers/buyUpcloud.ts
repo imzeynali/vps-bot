@@ -9,7 +9,7 @@ import { registerRichBuy, type FlowAdapter, type FlowLoc, type FlowOs, type Flow
 /**
  * جریان خرید UpCloud (آداپتور جریان مشترک Rich در richBuy.ts):
  *  - لوکیشن = زون؛ کشور از پیشوند زون (fi-hel1 ← فنلاند، uk-lon1 ← انگلستان)
- *  - همه‌ی پلن‌های فعال و قیمت‌دار؛ جدول با ستون «پلن» (چند پلن مشخصات یکسان دارند) و صفحه‌بندی
+ *  - همه‌ی پلن‌های فعال و قیمت‌دار؛ جدول هارد/رم/هسته/قیمت (بدون ستون «پلن») با فیلتر «همه» و صفحه‌بندی
  *  - سیستم‌عامل‌ها از تمپلیت‌ها؛ فقط تمپلیت‌هایی که اندازه‌شان از دیسک پلن بیشتر نیست (os_templates.osid = اندازه‌ی تمپلیت به GB)
  */
 const toLoc = (r: { key: string; title: string; dc_ref: string }): FlowLoc => ({ ...r, cc: ccOfZone(r.dc_ref) });
@@ -26,7 +26,7 @@ const adapter: FlowAdapter = {
   entry: "dc:upcloud",
   problem: "⚠️ ارتباط با دیتاسنتر برقرار نشد؛ کمی بعد دوباره تلاش کنید.",
   namePrefix: "up",
-  named: true,
+  allFilters: true, // فیلتر «همه» + 🔘 مثل CGI؛ جدول بدون ستون «پلن»
   families: FAMILIES,
   other: OTHER_FAMILY,
   countryOrder: COUNTRY_ORDER,
