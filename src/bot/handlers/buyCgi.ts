@@ -3,7 +3,6 @@ import type { BotContext } from "../context";
 import { config, query, queryOne } from "@/core";
 import { cgiCatalog } from "@/datacenters/cgi";
 import { COUNTRY_ORDER, FAMILIES, OTHER_FAMILY, ccOfKey, familyOfImage, metaOf, prettyImage } from "@/datacenters/cgi/geo";
-import { fmt } from "../helpers";
 import { registerRichBuy, type FlowAdapter, type FlowLoc, type FlowOs, type FlowPlan } from "./richBuy";
 
 /**
@@ -33,11 +32,6 @@ const adapter: FlowAdapter = {
   countryOrder: COUNTRY_ORDER,
   country: (cc) => metaOf(cc),
   allFilters: true, // فیلتر «همه» + 🔘
-  table: {
-    head: ["هارد", "منابع (هسته / رم)", "قیمت ماهانه"],
-    cells: (p) => [`${p.disk_gb}GB SSD`, `${p.cpu} هسته / ${p.ram_gb}GB`, `${fmt(p.monthly ?? Math.round(p.hourly * 720))} ت`],
-    buyLabel: (p) => `🛒 خرید پلن ${p.cpu}C - ${p.ram_gb}GB (${fmt(p.monthly ?? Math.round(p.hourly * 720))} ت)`,
-  },
   footer: () => "💡 <i>برای خرید هر سرور، روی دکمه خرید در جدول کلیک کنید.</i>",
   purchaseMeta: (label) => ({ bandwidth: mbps(), label }), // شبکه: هر رنج دارای آی‌پی آزاد (خودکار)؛ قیمت از ردیف پهنای باند
 

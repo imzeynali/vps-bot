@@ -127,12 +127,12 @@ async function main() {
     ]);
   });
 
-  t("انتخاب سرور: فیلتر «همه» + هسته/رم، جدول (هارد/منابع/قیمت ماهانه)، دکمه‌ی خرید هر پلن، راهنمای خرید، ریست و تغییر لوکیشن", async () => {
+  t("انتخاب سرور: فیلتر «همه» + هسته/رم، جدول (هارد/رم/هسته/قیمت ماهانه)، دکمه‌ی خرید هر پلن، راهنمای خرید، ریست و تغییر لوکیشن", async () => {
     await cb("cg:p:cgi_fi:0:0");
     const p1 = await planId("hostvds-1"), p2 = await planId("hostvds-2");
     assert.ok(html().includes("<h3>⚡ انتخاب سرور — CGI</h3>"));
     assert.ok(plain().includes("لوکیشن: 🇫🇮 Helsinki | 2 سرور فعال"));
-    assert.ok(html().includes("<table bordered compact><tr><th>هارد</th><th>منابع (هسته / رم)</th><th>قیمت ماهانه</th></tr><tr><td>10GB SSD</td><td>1 هسته / 1GB</td><td>2,270,880 ت</td></tr></table>"));
+    assert.ok(html().includes("<table bordered compact><tr><th>هارد</th><th>رم</th><th>هسته</th><th>قیمت ماهانه</th></tr><tr><td>10GB SSD</td><td>1GB</td><td>1 هسته</td><td>2,270,880 ت</td></tr></table>"));
     assert.ok(html().includes("<td>3,600,000 ت</td>"));
     assert.equal((html().match(/<th>قیمت ماهانه<\/th>/g) ?? []).length, 1); // سرستون فقط یک بار
     const buy1 = rb().find((b) => b.data === `cg:o:cgi_fi:${p1}`)!;

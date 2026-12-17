@@ -63,7 +63,11 @@ export interface SeedResult {
  * opts.bandwidth (پیش‌فرض true): برای سرعت پورت پیش‌فرض (CGI_DEFAULT_MBPS) ردیف bandwidth_prices هم می‌سازد تا پلن در منوی خرید دیده شود.
  */
 export async function seedCatalog(regionMap: Record<string, string> = parseRegionMap(process.env.CGI_REGION_MAP), opts: { force?: boolean; bandwidth?: boolean } = {}): Promise<SeedResult> {
-  const force = !!opts.force, withBandwidth = opts.bandwidth !== false;
+  const withBandwidth = opts.bandwidth !== false;
+  // جدول قیمت burstable یک‌بار (هر بار که جدول تغییر کند) روی قیمت‌های قبلی اعمال می‌شود؛ بعدش تغییرهای ادمین (/setbw) حفظ می‌شود
+  const SIG_KEY = "cgi_burst_prices_sig", sig = JSON.stringify(BURST_MONTHLY);
+  const stored = (await queryOne<{ value: string }>("SELECT value FROM settings WHERE key=$1", [SIG_KEY]))?.value;
+  const force = !!opts.force || stored !== sig;
   // ── پلن‌ها (فلورها از ریجن پیش‌فرض؛ نام‌ها در همه‌ی ریجن‌ها یکسان است) ──
   const fl = (await call<{ flavors: Array<Record<string, any>> }>("compute", "GET", "/flavors/detail")).json.flavors;
   const flavors: Flavor[] = fl
@@ -143,6 +147,7 @@ export async function seedCatalog(regionMap: Record<string, string> = parseRegio
     (r?.active && r.dc_ref ? active : inactive).push(`${titles[code]}${r?.dc_ref ? ` (${r.dc_ref})` : ""}`);
   }
   await query("UPDATE locations SET active=FALSE WHERE datacenter='cgi' AND key='cgi1'"); // لوکیشن عمومی نسخه‌ی قبل
+  await query("INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value", [SIG_KEY, sig]);
   void config; void COUNTRIES;
   return { plans: { created, activated, renamed }, os: { upserted, disabled }, locations: { active, inactive } };
 }
