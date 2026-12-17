@@ -13,6 +13,17 @@ const PLANS = [
   { name: "Medium", cpu: 3, ramMb: 4096, disk: 35, hourly: 3055 },
 ];
 const KEY = "rs_main";
+/** OS Templateهای پنل (KVM): osid ← نام نمایشی در منوی توزیع */
+const OSES = [
+  { osid: 1148, name: "AlmaLinux 8.10" },
+  { osid: 1138, name: "AlmaLinux 9.5" },
+  { osid: 1055, name: "Debian 12" },
+  { osid: 1188, name: "Debian 13" },
+  { osid: 909, name: "Ubuntu 20.04" },
+  { osid: 1197, name: "Ubuntu 22.04.5" },
+  { osid: 100001, name: "Ubuntu 24.04" },
+  { osid: 1215, name: "Ubuntu 26.04" },
+];
 
 export async function ensureRespinaCatalog(): Promise<void> {
   // ── لوکیشن ──
@@ -30,14 +41,14 @@ export async function ensureRespinaCatalog(): Promise<void> {
   const d = V.isConfigured() ? await V.discover().catch(() => null) : null;
   const panel = (d?.ok ? d.plans : []).filter((p) => /^s[1-4]$/i.test(p.name.trim()));
 
-  // ── سیستم‌عامل‌ها ──
-  if (!(await queryOne("SELECT 1 FROM os_templates WHERE datacenter='respina' AND active"))) {
-    const src = await query<{ key: string; name: string; osid: number }>("SELECT key, name, osid FROM os_templates WHERE datacenter='virtualizor' AND active");
-    const rows = src.length ? src : (d?.ok ? d.os.map((o) => ({ key: `o${o.id}`, name: o.name, osid: o.id })) : []);
-    for (const o of rows) {
-      await query("INSERT INTO os_templates (key, name, osid, datacenter) VALUES ($1,$2,$3,'respina') ON CONFLICT (key) DO NOTHING", [`rs_${o.key}`.replace(/[^\w]/g, "_"), o.name, o.osid]);
-    }
+  // ── سیستم‌عامل‌ها: OS Templateهای پنل Virtualizor (osid = OSID پنل) ──
+  for (const o of OSES) {
+    await query(
+      "INSERT INTO os_templates (key, name, osid, datacenter, active) VALUES ($1,$2,$3,'respina',TRUE) ON CONFLICT (key) DO UPDATE SET name=EXCLUDED.name, osid=EXCLUDED.osid, datacenter='respina', active=TRUE",
+      [`rs_os${o.osid}`, o.name, o.osid],
+    );
   }
+  await query("UPDATE os_templates SET active=FALSE WHERE datacenter='respina' AND key <> ALL($1::text[])", [OSES.map((o) => `rs_os${o.osid}`)]);
 
   // ── پلن‌ها ──
   for (const p of PLANS) {
