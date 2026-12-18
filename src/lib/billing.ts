@@ -1,4 +1,5 @@
 import type { Api } from "grammy";
+import { svcLabel } from "./svcName";
 import { query, withTx } from "./db";
 import { powerAction } from "./provider";
 import { recoverStuck } from "./provisioning";
@@ -116,7 +117,7 @@ async function warnUpcoming(api: Api) {
     await api
       .sendMessage(
         r.user_id,
-        `⚠️ تا چند ساعت دیگر مبلغ ${n(r.amount)} تومان بابت سرویس ماهانه #${r.id} از حساب شما کسر می‌شود، ولی موجودی شما ${n(r.balance)} تومان است. لطفاً حساب را شارژ کنید تا سرور متوقف نشود.`,
+        `⚠️ تا چند ساعت دیگر مبلغ ${n(r.amount)} تومان بابت سرویس ماهانه ${await svcLabel(r.id)} از حساب شما کسر می‌شود، ولی موجودی شما ${n(r.balance)} تومان است. لطفاً حساب را شارژ کنید تا سرور متوقف نشود.`,
       )
       .catch(() => {});
   }
@@ -144,7 +145,7 @@ export async function runBilling(api: Api) {
         charged++;
         if (r.low) {
           await api
-            .sendMessage(r.userId, `⚠️ موجودی شما کمتر از ۳ ساعت مصرف سرور #${r.serviceId} است. لطفاً حساب را شارژ کنید.`)
+            .sendMessage(r.userId, `⚠️ موجودی شما کمتر از ۳ ساعت مصرف سرور ${await svcLabel(r.serviceId)} است. لطفاً حساب را شارژ کنید.`)
             .catch(() => {});
         }
       } else if (r.kind === "m_charged") {
@@ -160,8 +161,8 @@ export async function runBilling(api: Api) {
           .sendMessage(
             r.userId,
             r.wasTrial
-              ? `✅ دوره‌ی تست سرور #${r.serviceId} تمام شد و مابقی هزینه‌ی ماهانه (${n(r.amount)} تومان) از حساب شما کسر شد.\n🔁 تمدید بعدی: ${jdate(r.nextEnd)}`
-              : `🔁 سرویس ماهانه #${r.serviceId} تمدید شد؛ ${n(r.amount)} تومان کسر شد.\nتمدید بعدی: ${jdate(r.nextEnd)}`,
+              ? `✅ دوره‌ی تست سرور ${await svcLabel(r.serviceId)} تمام شد و مابقی هزینه‌ی ماهانه (${n(r.amount)} تومان) از حساب شما کسر شد.\n🔁 تمدید بعدی: ${jdate(r.nextEnd)}`
+              : `🔁 سرویس ماهانه ${await svcLabel(r.serviceId)} تمدید شد؛ ${n(r.amount)} تومان کسر شد.\nتمدید بعدی: ${jdate(r.nextEnd)}`,
           )
           .catch(() => {});
       } else if (r.kind === "suspended" || r.kind === "m_suspended") {
@@ -175,7 +176,7 @@ export async function runBilling(api: Api) {
           reportError(api, `🚨 <b>خاموش کردن سرور #${r.serviceId} در پنل ناموفق بود</b>\n<code>${esc(e instanceof Error ? e.message : e).slice(0, 400)}</code>`),
         );
         await api
-          .sendMessage(r.userId, `🔴 به دلیل کمبود موجودی، سرور #${r.serviceId} خاموش و متوقف شد.`)
+          .sendMessage(r.userId, `🔴 به دلیل کمبود موجودی، سرور ${await svcLabel(r.serviceId)} خاموش و متوقف شد.`)
           .catch(() => {});
       }
     } catch (e) {

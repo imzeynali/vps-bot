@@ -1,4 +1,5 @@
 import type { Api } from "grammy";
+import { svcLabel } from "./svcName";
 import { query, queryOne, withTx } from "./db";
 import { findExisting, isDefinitiveFailure, provisionServer, removeOrphan } from "./provider";
 import type { ProvisionResult } from "./provider";
@@ -26,7 +27,8 @@ async function tellAdmins(api: Api, text: string) {
 interface Cred {
   id: number;
   /** مشخصات سرویس برای پیام تحویل (اختیاری) */
-  detail?: { plan: string; cpu: number; ram_gb: number; disk_gb: number; location: string | null; os: string | null; meta: { network?: string; bandwidth?: number } };
+  cgi?: boolean;
+  detail?: { plan: string; cpu: number; ram_gb: number; disk_gb: number; location: string | null; os: string | null; meta: { network?: string; bandwidth?: number; label?: string } };
   ip: string | null;
   login_user: string | null;
   login_pass: string | null;
@@ -36,6 +38,24 @@ interface Cred {
 }
 
 function credentials(s: Cred) {
+  if (s.cgi && s.detail?.meta?.label) {
+    // قالب CGI: نام یکتای سرور به‌جای شماره
+    const mode = s.billing_mode === "monthly" ? "ماهانه" : "ساعتی";
+    return (
+      `🎉 <b>سرور شما با موفقیت ساخته شد!</b>\n\n` +
+      `🖥 نام: <code>${esc(s.detail.meta.label)}</code>\n` +
+      (s.detail.os ? `🐧 سیستم‌عامل: ${esc(s.detail.os)}\n` : "") +
+      `📡 وضعیت: RUNNING\n` +
+      `🌐 IP: <code>${esc(s.ip ?? "در حال تخصیص")}</code>\n` +
+      `👤 Username: <code>${esc(s.login_user)}</code>\n` +
+      `🔐 Password: <code>${esc(s.login_pass)}</code>\n` +
+      `⏱ نوع اعتبار: <b>${mode}</b>\n\n` +
+      (s.billing_mode === "monthly"
+        ? `🗓 هزینه‌ی یک روز (${(s.initial_charge ?? 0).toLocaleString("en-US")} تومان) برای تست کسر شد؛ اگر تا ۲۴ ساعت مشکلی گزارش نکنید (دکمه «⚠️ گزارش مشکل» در «سرورهای من»)، مابقی مبلغ ماهانه (${((s.monthly_price ?? 0) - (s.initial_charge ?? 0)).toLocaleString("en-US")} تومان) کسر می‌شود.\n\n`
+        : "") +
+      `📊 برای مدیریت سرور وارد «سرورهای من» شوید.`
+    );
+  }
   const monthly =
     s.billing_mode === "monthly"
       ? `\n\n🗓 <b>سرویس ماهانه</b>\nهزینه‌ی یک روز (${(s.initial_charge ?? 0).toLocaleString("en-US")} تومان) برای تست کسر شد. اگر تا ۲۴ ساعت دیگر مشکلی گزارش نکنید (دکمه «⚠️ گزارش مشکل» در بخش سرویس‌های من)، مابقی مبلغ ماهانه (${((s.monthly_price ?? 0) - (s.initial_charge ?? 0)).toLocaleString("en-US")} تومان) کسر می‌شود.`
@@ -73,11 +93,11 @@ async function activate(api: Api, serviceId: number, res: ProvisionResult): Prom
     [serviceId, res.vpsId, res.ip, res.externalId ?? null, res.meta ? JSON.stringify(res.meta) : null],
   );
   if (!row) return false;
-  const d = await queryOne<{ plan: string; cpu: number; ram_gb: number; disk_gb: number; location: string | null; os: string | null; meta: Record<string, any> }>(
-    `SELECT p.name AS plan, p.cpu, p.ram_gb, p.disk_gb, s.location, s.os, s.dc_meta AS meta FROM services s JOIN plans p ON p.id = s.plan_id WHERE s.id=$1`,
+  const d = await queryOne<{ plan: string; cpu: number; ram_gb: number; disk_gb: number; location: string | null; os: string | null; meta: Record<string, any>; datacenter: string }>(
+    `SELECT p.name AS plan, p.cpu, p.ram_gb, p.disk_gb, s.location, s.os, s.dc_meta AS meta, s.datacenter FROM services s JOIN plans p ON p.id = s.plan_id WHERE s.id=$1`,
     [serviceId],
   );
-  await tell(api, row.user_id, credentials({ ...row, detail: d ?? undefined }));
+  await tell(api, row.user_id, credentials({ ...row, cgi: d?.datacenter === "cgi", detail: d ?? undefined }));
   void report(
     api,
     "servers",
@@ -112,7 +132,7 @@ async function refund(api: Api, serviceId: number, reason: string, hint?: string
   await tell(
     api,
     r.user_id,
-    `❌ ساخت سرور #${serviceId} با خطا روبه‌رو شد و مبلغ <b>${r.amount.toLocaleString("en-US")}</b> تومان به حساب شما برگشت داده شد.${hint ? `\nℹ️ ${esc(hint)}` : ""}\nلطفاً دوباره تلاش کنید یا با پشتیبانی (${esc((await getSettings()).support)}) تماس بگیرید.`,
+    `❌ ساخت سرور ${await svcLabel(serviceId)} با خطا روبه‌رو شد و مبلغ <b>${r.amount.toLocaleString("en-US")}</b> تومان به حساب شما برگشت داده شد.${hint ? `\nℹ️ ${esc(hint)}` : ""}\nلطفاً دوباره تلاش کنید یا با پشتیبانی (${esc((await getSettings()).support)}) تماس بگیرید.`,
     false,
   );
 }

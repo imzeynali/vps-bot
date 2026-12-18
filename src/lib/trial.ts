@@ -1,4 +1,5 @@
 import type { Api } from "grammy";
+import { svcLabel } from "./svcName";
 import { config } from "./config";
 import { queryOne, withTx } from "./db";
 import { deleteServer } from "./provider";
@@ -63,7 +64,7 @@ export async function approveTrial(api: Api, serviceId: number): Promise<boolean
   );
   if (!r) return false;
   await api
-    .sendMessage(r.user_id, `✅ مشکل سرور #${serviceId} بررسی شد. دوره‌ی تست به پایان می‌رسد و سرویس ماهانه ادامه پیدا می‌کند.`)
+    .sendMessage(r.user_id, `✅ مشکل سرور ${await svcLabel(serviceId)} بررسی شد. دوره‌ی تست به پایان می‌رسد و سرویس ماهانه ادامه پیدا می‌کند.`)
     .catch(() => {});
   return true;
 }
@@ -80,6 +81,7 @@ export async function cancelTrial(api: Api, serviceId: number): Promise<{ ok: bo
   } catch (e) {
     return { ok: false, msg: "حذف از پنل انجام نشد: " + (e instanceof Error ? e.message : "خطا") };
   }
+  const lbl = await svcLabel(serviceId);
   const r = await withTx(async (c) => {
     const x = (
       await c.query<{ user_id: number; initial_charge: number }>(
@@ -94,7 +96,7 @@ export async function cancelTrial(api: Api, serviceId: number): Promise<{ ok: bo
   });
   if (!r) return { ok: false, msg: "قبلاً بسته شده است." };
   await api
-    .sendMessage(r.user_id, `↩️ سرور #${serviceId} لغو شد و مبلغ ${n(r.initial_charge)} تومان به حساب شما برگشت داده شد.`)
+    .sendMessage(r.user_id, `↩️ سرور ${lbl} لغو شد و مبلغ ${n(r.initial_charge)} تومان به حساب شما برگشت داده شد.`)
     .catch(() => {});
   return { ok: true, msg: `لغو شد و ${n(r.initial_charge)} تومان برگشت داده شد.` };
 }

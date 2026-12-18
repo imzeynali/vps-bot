@@ -8,6 +8,9 @@ import type { PowerAction } from "@/lib/provider";
 import type { ServiceRow } from "@/lib/types";
 import { alert, esc, fmt, show, specText, uid } from "../helpers";
 import { backKb } from "../keyboards";
+import { btn, showRich, type Block, type Style } from "../rich";
+import { getDatacenter } from "@/datacenters";
+import { ensureLabel, svcLabel } from "@/lib/svcName";
 
 const jdate = (d: Date) => new Date(d).toLocaleDateString("fa-IR", { timeZone: "Asia/Tehran" });
 const jtime = (d: Date) =>
@@ -52,8 +55,7 @@ function monthlyText(s: ServiceRow) {
 
 function serviceText(s: ServiceRow) {
   return (
-    `🖥 <b>سرور #${s.id}</b> — ${esc(s.plan_name)}\n` +
-    (s.dc_meta?.label ? `🏷 نام: <code>${esc(s.dc_meta.label)}</code>\n` : "") +
+    `🖥 <b>سرور ${s.dc_meta?.label ? esc(s.dc_meta.label) : "#" + s.id}</b> — ${esc(s.plan_name)}\n` +
     `وضعیت: ${s.power === "on" ? "🟢 روشن" : "🔴 خاموش"}\n\n` +
     `🌍 لوکیشن: ${esc(s.location)}\n` +
     `💿 سیستم‌عامل: ${esc(s.os)}\n` +
@@ -65,6 +67,57 @@ function serviceText(s: ServiceRow) {
   );
 }
 
+
+// ───────── CGI: صفحه‌های rich (sendRichMessage) ─────────
+const cgiState = (r: { status: string; power: string }) => (r.status === "provisioning" ? "در انتظار" : r.power === "on" ? "روشن" : "خاموش");
+const cgiStyle = (r: { status: string; power: string }): Style => (r.status === "provisioning" ? "primary" : r.power === "on" ? "success" : "danger");
+const cut = (t: string, n: number) => (t.length > n ? t.slice(0, n) : t);
+
+interface ListRow { id: number; user_id: number; plan_name: string; power: string; ip: string | null; status: string; datacenter: string; dc_meta: { label?: string } | null }
+
+async function showCgiList(ctx: BotContext, rows: ListRow[]) {
+  const named = await Promise.all(rows.map(async (r) => ({ r, name: r.datacenter === "cgi" ? await ensureLabel(r) : r.dc_meta?.label ?? `${r.plan_name}-${r.id.toString(36)}` })));
+  const blocks: Block[] = [
+    { t: "h", text: "🖥 سرورهای من" },
+    { t: "table", head: ["📡 وضعیت", "🌐 آیپی", "🖥 نام سرور"], rows: named.map(({ r, name }) => [cgiState(r), r.ip ?? "-", cut(name, 24)]) },
+    { t: "p", html: "برای مدیریت، تنظیمات یا تمدید، سرور مورد نظر خود را از دکمه‌های زیر انتخاب کنید:" },
+    ...named.map(({ r, name }): Block => ({ t: "btns", btns: [btn(`🖥 ${name} | ${cgiState(r)}`, r.status === "provisioning" ? "svcwait" : `svc:${r.id}`, cgiStyle(r))] })),
+    { t: "btns", btns: [btn("➡️ بازگشت", "home")] },
+  ];
+  await showRich(ctx, blocks);
+}
+
+async function showCgiService(ctx: BotContext, s: ServiceRow & { external_id?: string | null }, toast?: string) {
+  const name = await ensureLabel(s);
+  const meta = (s.dc_meta ?? {}) as { region?: string };
+  const billing = s.billing_mode === "monthly" ? `ماهانه (${fmt(s.monthly_price ?? 0)} تومان/ماه)` : `ساعتی (${fmt(s.hourly_price)} تومان/ساعت)`;
+  const blocks: Block[] = [
+    { t: "h", text: `🖥 مدیریت سرور — ${name}` },
+    {
+      t: "table", kv: true,
+      rows: [
+        ["🆔 شناسه", s.external_id ?? "—"],
+        ["📡 وضعیت", s.power === "on" ? "روشن" : "خاموش"],
+        ["🏢 دیتاسنتر", getDatacenter(s.datacenter ?? "cgi")?.title ?? "CGI"],
+        ["🌍 لوکیشن", `${s.location ?? "—"}${meta.region ? ` (${meta.region})` : ""}`],
+        ["🧩 پلن", `${s.plan_name} (${s.cpu}-${s.ram_gb})`],
+        ["🐧 سیستم‌عامل", s.os ?? "—"],
+        ["🌐 آی‌پی (IP)", s.ip ?? "—"],
+        ["👤 نام کاربری", s.login_user ?? "—"],
+        ["🔐 رمز عبور", s.login_pass ?? "—"],
+        ["⏱ نوع محاسبه", billing],
+      ],
+    },
+    ...(s.billing_mode === "monthly" ? ([{ t: "p", html: monthlyText(s).replace(/\n/g, "<br>") }] as Block[]) : []),
+    { t: "btns", btns: [s.power === "on" ? btn("⏹ خاموش", `pw:${s.id}:off`, "danger") : btn("▶️ روشن", `pw:${s.id}:on`, "success")] },
+    { t: "btns", btns: [btn("♻️ ریبیلد", `rb:${s.id}`, "danger"), btn("🔄 ریبوت", `pw:${s.id}:reboot`, "success")] },
+    ...(s.billing_mode === "monthly" && s.trial && !s.trial_issue ? ([{ t: "btns", btns: [btn("⚠️ گزارش مشکل (دوره تست)", `svcprob:${s.id}`)] }] as Block[]) : []),
+    { t: "btns", btns: [btn("🔃 هماهنگ‌سازی با دیتاسنتر", `sync:${s.id}`, "primary")] },
+    { t: "btns", btns: [btn("🗑 حذف سرور", `del:${s.id}`, "danger"), btn("➡️ سرورهای من", "services")] },
+  ];
+  await showRich(ctx, blocks, { toast });
+}
+
 async function showService(ctx: BotContext, id: number, toast?: string) {
   let s = await getOwnActive(uid(ctx), id);
   if (s && !s.ip) {
@@ -73,6 +126,7 @@ async function showService(ctx: BotContext, id: number, toast?: string) {
     s = await getOwnActive(uid(ctx), id);
   }
   if (!s) return alert(ctx, "این سرور فعال نیست یا یافت نشد.");
+  if (s.datacenter === "cgi") return showCgiService(ctx, s, toast);
   await show(ctx, serviceText(s), serviceKb(id, s), toast);
 }
 
@@ -85,8 +139,8 @@ const POWER_TOAST: Record<PowerAction, string> = {
 export function registerServices(bot: Bot<BotContext>) {
   // ── سرویس‌های من ──────────────────────────────────────────
   bot.callbackQuery("services", async (ctx) => {
-    const rows = await query<{ id: number; plan_name: string; power: string; ip: string | null; status: string }>(
-      `SELECT s.id, p.name AS plan_name, s.power, s.ip, s.status
+    const rows = await query<ListRow>(
+      `SELECT s.id, s.user_id, p.name AS plan_name, s.power, s.ip, s.status, s.datacenter, s.dc_meta
        FROM services s JOIN plans p ON p.id = s.plan_id
        WHERE s.user_id=$1 AND s.status IN ('active','provisioning') ORDER BY s.id DESC`,
       [uid(ctx)],
@@ -101,14 +155,17 @@ export function registerServices(bot: Bot<BotContext>) {
       );
     }
 
+    // اگر کاربر سرور CGI دارد: همیشه لیست rich (جدول + دکمه‌های رنگی)
+    if (rows.some((r) => r.datacenter === "cgi")) return showCgiList(ctx, rows);
+
     // فقط یک سرور فعال: مستقیم مشخصات و دکمه‌های مدیریت
     if (rows.length === 1 && rows[0].status === "active") return showService(ctx, rows[0].id);
 
     // چند سرور فعال: لیست
     const kb = new InlineKeyboard();
     for (const r of rows) {
-      if (r.status === "provisioning") kb.text(`⏳ #${r.id} - ${r.plan_name} - در حال ساخت`, `svcwait`).row();
-      else kb.text(`${r.power === "on" ? "🟢" : "🔴"} #${r.id} - ${r.plan_name} - ${r.ip ?? ""}`, `svc:${r.id}`).row();
+      if (r.status === "provisioning") kb.text(`⏳ ${r.dc_meta?.label ?? "#" + r.id} - ${r.plan_name} - در حال ساخت`, `svcwait`).row();
+      else kb.text(`${r.power === "on" ? "🟢" : "🔴"} ${r.dc_meta?.label ?? "#" + r.id} - ${r.plan_name} - ${r.ip ?? ""}`, `svc:${r.id}`).row();
     }
     kb.text("🔙 منوی اصلی", "home");
     await show(ctx, "📦 <b>سرورهای فعال شما:</b>", kb);
@@ -121,6 +178,18 @@ export function registerServices(bot: Bot<BotContext>) {
     if (r === "invalid") return alert(ctx, "دوره‌ی تست این سرویس تمام شده یا گزارش ممکن نیست.");
     if (r === "already") return alert(ctx, "گزارش شما قبلاً ثبت شده و در حال بررسی است.");
     await showService(ctx, id, "✅ گزارش ثبت شد؛ پشتیبانی بررسی می‌کند");
+  });
+
+  // هماهنگ‌سازی با دیتاسنتر: IP را دوباره از دیتاسنتر می‌گیرد
+  bot.callbackQuery(/^sync:(\d+)$/, async (ctx) => {
+    const id = Number(ctx.match[1]);
+    if (!(await getOwnActive(uid(ctx), id))) return alert(ctx, "این سرور فعال نیست یا یافت نشد.");
+    try {
+      await refreshIp(id);
+    } catch (e) {
+      return alert(ctx, `❌ هماهنگ‌سازی انجام نشد؛ چند لحظه بعد دوباره تلاش کنید.\n${errText(e)}`);
+    }
+    await showService(ctx, id, "✅ با دیتاسنتر هماهنگ شد");
   });
 
   bot.callbackQuery("svcwait", (ctx) => alert(ctx, "⏳ این سرور در حال ساخت است؛ به‌محض آماده شدن پیام می‌گیرید."));
@@ -162,7 +231,7 @@ export function registerServices(bot: Bot<BotContext>) {
     const kb = new InlineKeyboard();
     for (const o of oses) kb.text(`🐧 ${o.name}`, `rbo:${id}:${o.key}`).row();
     kb.text("❌ انصراف", `svc:${id}`);
-    await show(ctx, `🛠 <b>ریبیلد سرور #${id}</b>\n\nسیستم‌عامل جدید را انتخاب کنید:`, kb);
+    await show(ctx, `🛠 <b>ریبیلد سرور ${await svcLabel(id)}</b>\n\nسیستم‌عامل جدید را انتخاب کنید:`, kb);
   });
 
   bot.callbackQuery(/^rbo:(\d+):(\w+)$/, async (ctx) => {
@@ -179,7 +248,7 @@ export function registerServices(bot: Bot<BotContext>) {
       .text("❌ انصراف", `svc:${id}`);
     await show(
       ctx,
-      `⚠️ با ریبیلد، <b>تمام اطلاعات سرور #${id} پاک</b> و ${esc(os.name)} نصب می‌شود. پسورد جدید ساخته خواهد شد.\n\nادامه می‌دهید؟`,
+      `⚠️ با ریبیلد، <b>تمام اطلاعات سرور ${await svcLabel(Number(id))} پاک</b> و ${esc(os.name)} نصب می‌شود. پسورد جدید ساخته خواهد شد.\n\nادامه می‌دهید؟`,
       kb,
     );
   });
@@ -214,7 +283,7 @@ export function registerServices(bot: Bot<BotContext>) {
     const id = Number(ctx.match[1]);
     if (!(await getOwnActive(uid(ctx), id))) return alert(ctx, "این سرور فعال نیست یا یافت نشد.");
     const kb = new InlineKeyboard().text("✅ بله، حذف شود", `delc:${id}`).row().text("❌ انصراف", `svc:${id}`);
-    await show(ctx, `⚠️ از حذف سرور #${id} مطمئن هستید؟ این کار غیرقابل بازگشت است.`, kb);
+    await show(ctx, `⚠️ از حذف سرور ${await svcLabel(id)} مطمئن هستید؟ این کار غیرقابل بازگشت است.`, kb);
   });
 
   bot.callbackQuery(/^delc:(\d+)$/, async (ctx) => {
