@@ -1,7 +1,8 @@
 import type { Bot } from "grammy";
 import type { BotContext } from "../context";
 import { config } from "@/lib/config";
-import { query, withTx } from "@/lib/db";
+import { query } from "@/lib/db";
+import { approvePaymentTx, rejectPaymentTx } from "@/lib/payments";
 import { alert, fmt, uid } from "../helpers";
 import { getSettings } from "@/lib/settings";
 import { codes, payerInfo, report, stamp } from "@/lib/adminGroup";
@@ -48,31 +49,7 @@ export function registerAdmin(bot: Bot<BotContext>) {
     if (!isAdmin(ctx)) return alert(ctx, "دسترسی ندارید");
     const pid = Number(ctx.match[1]);
 
-    const out = await withTx(async (c) => {
-      const p = (
-        await c.query<{ id: number; user_id: number; amount: number }>(
-          "UPDATE payments SET status='approved', approved_at=now() WHERE id=$1 AND status='pending' RETURNING id, user_id, amount",
-          [pid],
-        )
-      ).rows[0];
-      if (!p) return null;
-
-      await c.query("UPDATE users SET balance = balance + $1 WHERE id=$2", [p.amount, p.user_id]);
-      const ref = (await c.query<{ referrer_id: number | null }>("SELECT referrer_id FROM users WHERE id=$1", [p.user_id]))
-        .rows[0]?.referrer_id;
-
-      let bonus = 0;
-      if (ref) {
-        bonus = Math.floor((p.amount * (await getSettings()).refPercent) / 100);
-        await c.query("UPDATE users SET balance = balance + $1 WHERE id=$2", [bonus, ref]);
-        await c.query("INSERT INTO referral_earnings (referrer_id, referred_id, amount) VALUES ($1,$2,$3)", [
-          ref,
-          p.user_id,
-          bonus,
-        ]);
-      }
-      return { p, ref, bonus };
-    });
+    const out = await approvePaymentTx(pid);
 
     if (!out) return alert(ctx, "قبلاً بررسی شده");
     await ctx.editMessageCaption({ caption: `${ctx.callbackQuery.message?.caption ?? ""}\n\n✅ تأیید شد` });
@@ -98,11 +75,9 @@ export function registerAdmin(bot: Bot<BotContext>) {
   bot.callbackQuery(/^payno:(\d+)$/, async (ctx) => {
     if (!isAdmin(ctx)) return alert(ctx, "دسترسی ندارید");
     const pid = Number(ctx.match[1]);
-    const rows = await query<{ user_id: number }>(
-      "UPDATE payments SET status='rejected' WHERE id=$1 AND status='pending' RETURNING user_id",
-      [pid],
-    );
-    if (rows.length === 0) return alert(ctx, "قبلاً بررسی شده");
+    const rej = await rejectPaymentTx(pid);
+    if (!rej) return alert(ctx, "قبلاً بررسی شده");
+    const rows = [rej];
     void (async () =>
       report(
         ctx.api,

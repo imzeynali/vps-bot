@@ -159,3 +159,35 @@ CREATE TABLE IF NOT EXISTS bandwidth_prices (
     active        BOOLEAN NOT NULL DEFAULT TRUE,
     PRIMARY KEY (plan_id, mbps)
 );
+
+-- ── پنل مدیریت وب: ورود با تأیید در تلگرام (فقط ADMIN_IDS)، نشست‌ها و لاگ عملیات ──
+CREATE TABLE IF NOT EXISTS admin_login_requests (
+    id          TEXT PRIMARY KEY,                  -- شناسه‌ی عمومی (داخل لینک تلگرام)
+    secret_hash TEXT NOT NULL,                     -- هش رازِ مرورگر (کوکی)؛ لینک تنها برای ورود کافی نیست
+    status      TEXT NOT NULL DEFAULT 'pending',   -- pending / approved / denied / used
+    admin_id    BIGINT,
+    ip          TEXT,
+    ua          TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at  TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE IF NOT EXISTS admin_sessions (
+    id_hash    TEXT PRIMARY KEY,
+    admin_id   BIGINT NOT NULL,
+    ip         TEXT,
+    ua         TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_admin_sessions_admin ON admin_sessions(admin_id);
+CREATE TABLE IF NOT EXISTS admin_audit (
+    id         SERIAL PRIMARY KEY,
+    admin_id   BIGINT NOT NULL,
+    action     TEXT NOT NULL,
+    target     TEXT,
+    detail     JSONB,
+    ip         TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit(created_at DESC);
