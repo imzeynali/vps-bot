@@ -109,10 +109,10 @@ async function showCgiService(ctx: BotContext, s: ServiceRow & { external_id?: s
       ],
     },
     ...(s.billing_mode === "monthly" ? ([{ t: "p", html: monthlyText(s).replace(/\n/g, "<br>") }] as Block[]) : []),
-    { t: "btns", btns: [s.power === "on" ? btn("⏹ خاموش", `pw:${s.id}:off`, "danger") : btn("▶️ روشن", `pw:${s.id}:on`, "success")] },
-    { t: "btns", btns: [btn("♻️ ریبیلد", `rb:${s.id}`, "danger"), btn("🔄 ریبوت", `pw:${s.id}:reboot`, "success")] },
+    // ردیف ۱: خاموش/روشن + ریبوت — ردیف ۲: ریبیلد — (اختیاری) گزارش مشکل — آخر: حذف + بازگشت
+    { t: "btns", btns: [s.power === "on" ? btn("⏹ خاموش", `pw:${s.id}:off`, "danger") : btn("▶️ روشن", `pw:${s.id}:on`, "success"), btn("🔄 ریبوت", `pw:${s.id}:reboot`, "primary")] },
+    { t: "btns", btns: [btn("♻️ ریبیلد", `rb:${s.id}`, "danger")] },
     ...(s.billing_mode === "monthly" && s.trial && !s.trial_issue ? ([{ t: "btns", btns: [btn("⚠️ گزارش مشکل (دوره تست)", `svcprob:${s.id}`)] }] as Block[]) : []),
-    { t: "btns", btns: [btn("🔃 هماهنگ‌سازی با دیتاسنتر", `sync:${s.id}`, "primary")] },
     { t: "btns", btns: [btn("🗑 حذف سرور", `del:${s.id}`, "danger"), btn("➡️ سرورهای من", "services")] },
   ];
   await showRich(ctx, blocks, { toast });
