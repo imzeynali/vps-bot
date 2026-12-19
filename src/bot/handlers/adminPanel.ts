@@ -6,6 +6,7 @@ import { query, queryOne, withTx } from "@/lib/db";
 import { getState, setState } from "@/lib/state";
 import { alert, esc, fmt, normalizeDigits, show, uid } from "../helpers";
 import { codes, payerInfo, report, stamp } from "@/lib/adminGroup";
+import { panelUrl } from "../adminMiniApp";
 
 const PAGE_SIZE = 10;
 const TZ = "Asia/Tehran";
@@ -34,6 +35,13 @@ const panelKb = () =>
     .text("🔌 وضعیت Virtualizor", "adm:virt")
     .row()
     .text("🔙 منوی اصلی", "home");
+
+/** پنل متنی + (اگر HTTPS باشد) دکمه‌ی مینی‌اپ در بالای آن */
+const panelKbApp = () => {
+  const url = panelUrl();
+  const kb = panelKb();
+  return url ? InlineKeyboard.from([[{ text: "🛠 باز کردن پنل (مینی‌اپ)", web_app: { url } }], ...kb.inline_keyboard]) : kb;
+};
 
 const toPanelKb = () => new InlineKeyboard().text("🔙 پنل مدیریت", "admin");
 
@@ -209,12 +217,12 @@ export function registerAdminPanel(bot: Bot<BotContext>) {
 
   adm.command("admin", async (ctx) => {
     await setState(uid(ctx), null);
-    await ctx.reply(PANEL_TEXT, { parse_mode: "HTML", reply_markup: panelKb() });
+    await ctx.reply(PANEL_TEXT, { parse_mode: "HTML", reply_markup: panelKbApp() });
   });
 
   adm.callbackQuery("admin", async (ctx) => {
     await setState(uid(ctx), null);
-    await show(ctx, PANEL_TEXT, panelKb());
+    await show(ctx, PANEL_TEXT, panelKbApp());
   });
 
   adm.callbackQuery("adm:noop", (ctx) => ctx.answerCallbackQuery());

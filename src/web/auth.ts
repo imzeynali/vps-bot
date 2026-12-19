@@ -1,13 +1,14 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { config, query, queryOne } from "@/core";
+import { verifyInitData } from "./telegram";
 
 /**
- * احراز هویت پنل وب — فقط با تلگرام و فقط برای شناسه‌های عددی ADMIN_IDS:
- *  ۱) مرورگر درخواست ورود می‌سازد (id عمومی + راز تصادفی در کوکی HttpOnly)
- *  ۲) ادمین لینک t.me/<bot>?start=wl_<id> را باز می‌کند؛ ربات شناسه‌ی عددی او را با ADMIN_IDS می‌سنجد و با دکمه‌ی «تأیید» می‌پرسد
- *  ۳) مرورگر (دارنده‌ی راز) نشست می‌گیرد. لینک تنها (بدون کوکی) هیچ‌چیز نمی‌دهد.
+ * احراز هویت پنل مدیریت — فقط مینی‌اپ تلگرام و فقط برای شناسه‌های عددی ADMIN_IDS:
+ *  ۱) ادمین دکمه‌ی «پنل مدیریت» را در ربات می‌زند؛ تلگرام مینی‌اپ را همراه initData امضاشده باز می‌کند
+ *  ۲) سرور امضای initData را با توکن ربات می‌سنجد (جعل‌ناپذیر) و شناسه‌ی عددی کاربر را با ADMIN_IDS تطبیق می‌دهد
+ *  ۳) فقط در صورت موفقیت نشست (کوکی HttpOnly) صادر می‌شود. باز کردن آدرس در مرورگر معمولی هیچ دسترسی‌ای نمی‌دهد.
  * توکن‌ها فقط به‌صورت هش در دیتابیس‌اند. ادمین بودن در هر درخواست دوباره از ADMIN_IDS بررسی می‌شود.
  */
 export class HttpError extends Error {
@@ -16,16 +17,19 @@ export class HttpError extends Error {
   }
 }
 
-export const LOGIN_TTL_MS = 5 * 60_000;
-export const SESSION_TTL_MS = 12 * 3600_000;
+export const SESSION_TTL_MS = 8 * 3600_000;
+const MAX_SESSIONS_PER_ADMIN = 10;
 export const webEnabled = () => process.env.ADMIN_WEB !== "0";
 
 const secure = () => (process.env.APP_URL ?? "").startsWith("https://");
 const SESSION_COOKIE = () => (secure() ? "__Host-adm_session" : "adm_session");
-const LOGIN_COOKIE = () => (secure() ? "__Host-adm_login" : "adm_login");
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
-const safeEq = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
-const cookieOpts = (maxAgeSec: number) => ({ httpOnly: true, secure: secure(), sameSite: "strict" as const, path: "/", maxAge: maxAgeSec });
+// تلگرام وب (web.telegram.org) مینی‌اپ را داخل iframe باز می‌کند؛ برای آن کوکی باید SameSite=None + Partitioned باشد.
+// امنیت درخواست‌های تغییردهنده را assertSameOrigin (Origin == Host) تأمین می‌کند.
+const cookieOpts = (maxAgeSec: number) =>
+  secure()
+    ? { httpOnly: true, secure: true, sameSite: "none" as const, partitioned: true, path: "/", maxAge: maxAgeSec }
+    : { httpOnly: true, secure: false, sameSite: "lax" as const, path: "/", maxAge: maxAgeSec };
 
 // ── محدودیت نرخ ساده (در حافظه) ──
 const hits = new Map<string, number[]>();
@@ -59,46 +63,26 @@ export async function assertSameOrigin(req: Request) {
   if (!ok) throw new HttpError(403, "درخواست نامعتبر (origin)");
 }
 
-// ── ورود ──
-export async function startLogin(): Promise<{ id: string; expiresAt: number }> {
+// ── ورود با مینی‌اپ تلگرام ──
+export type LoginState = "ok" | "denied" | "expired";
+export async function miniAppLogin(initData: string): Promise<LoginState> {
   const { ip, ua } = await clientInfo();
-  if (!rateOk(`login:${ip}`, 8, 10 * 60_000)) throw new HttpError(429, "تعداد درخواست زیاد است؛ چند دقیقه بعد دوباره تلاش کنید.");
-  await query("DELETE FROM admin_login_requests WHERE expires_at < now() - interval '1 hour'");
-  await query("DELETE FROM admin_sessions WHERE expires_at < now()");
-  const pending = (await queryOne<{ n: number }>("SELECT count(*)::int AS n FROM admin_login_requests WHERE status='pending' AND expires_at > now()"))!.n;
-  if (pending >= 50) throw new HttpError(429, "درخواست‌های ورود زیاد است؛ بعداً تلاش کنید.");
-  const id = randomBytes(16).toString("hex");
-  const secret = randomBytes(32).toString("hex");
-  const expiresAt = Date.now() + LOGIN_TTL_MS;
-  await query("INSERT INTO admin_login_requests (id, secret_hash, ip, ua, expires_at) VALUES ($1,$2,$3,$4,$5)", [id, sha(secret), ip, ua, new Date(expiresAt)]);
-  (await cookies()).set(LOGIN_COOKIE(), `${id}.${secret}`, cookieOpts(LOGIN_TTL_MS / 1000));
-  return { id, expiresAt };
-}
+  if (!rateOk(`login:${ip}`, 20, 10 * 60_000)) throw new HttpError(429, "تعداد درخواست زیاد است؛ چند دقیقه بعد دوباره تلاش کنید.");
+  const r = verifyInitData(initData, config.botToken);
+  if (!r.ok) return r.reason === "expired" ? "expired" : "denied";
+  if (r.user.is_bot || !config.admins.includes(r.user.id)) return "denied";
 
-export type PollState = "pending" | "approved" | "denied" | "expired" | "invalid";
-export async function pollLogin(): Promise<PollState> {
-  const jar = await cookies();
-  const raw = jar.get(LOGIN_COOKIE())?.value ?? "";
-  const [id, secret] = raw.split(".");
-  if (!id || !secret || !/^[a-f0-9]{32}$/.test(id) || !/^[a-f0-9]{64}$/.test(secret)) return "invalid";
-  const r = await queryOne<{ secret_hash: string; status: string; admin_id: number | null; expired: boolean }>(
-    "SELECT secret_hash, status, admin_id, (expires_at < now()) AS expired FROM admin_login_requests WHERE id=$1",
-    [id],
+  await query("DELETE FROM admin_sessions WHERE expires_at < now()");
+  // سقف نشست همزمان هر ادمین: قدیمی‌ترین‌ها حذف می‌شوند
+  await query(
+    "DELETE FROM admin_sessions WHERE admin_id=$1 AND id_hash NOT IN (SELECT id_hash FROM admin_sessions WHERE admin_id=$1 ORDER BY created_at DESC LIMIT $2)",
+    [r.user.id, MAX_SESSIONS_PER_ADMIN - 1],
   );
-  if (!r || !safeEq(r.secret_hash, sha(secret))) return "invalid";
-  if (r.status === "denied") return "denied";
-  if (r.status === "used") return "invalid";
-  if (r.expired) return "expired";
-  if (r.status !== "approved") return "pending";
-  const used = await queryOne<{ admin_id: number }>("UPDATE admin_login_requests SET status='used' WHERE id=$1 AND status='approved' RETURNING admin_id", [id]);
-  if (!used || !config.admins.includes(Number(used.admin_id))) return "invalid";
-  const { ip, ua } = await clientInfo();
   const token = randomBytes(32).toString("hex");
-  await query("INSERT INTO admin_sessions (id_hash, admin_id, ip, ua, expires_at) VALUES ($1,$2,$3,$4,$5)", [sha(token), used.admin_id, ip, ua, new Date(Date.now() + SESSION_TTL_MS)]);
-  jar.set(SESSION_COOKIE(), token, cookieOpts(SESSION_TTL_MS / 1000));
-  jar.delete(LOGIN_COOKIE());
-  await audit(Number(used.admin_id), "login", null, { ua }, ip);
-  return "approved";
+  await query("INSERT INTO admin_sessions (id_hash, admin_id, ip, ua, expires_at) VALUES ($1,$2,$3,$4,$5)", [sha(token), r.user.id, ip, ua, new Date(Date.now() + SESSION_TTL_MS)]);
+  (await cookies()).set(SESSION_COOKIE(), token, cookieOpts(SESSION_TTL_MS / 1000));
+  await audit(r.user.id, "login", null, { via: "miniapp", ua }, ip);
+  return "ok";
 }
 
 // ── نشست ──

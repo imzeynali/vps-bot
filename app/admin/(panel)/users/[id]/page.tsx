@@ -1,7 +1,12 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CalendarDays, Gift, UserRound, Wallet } from "lucide-react";
 import { query, queryOne } from "@/core";
 import { num, when } from "@/web/format";
 import { MiniForm } from "../../../_c/client";
+import { Avatar, Badge, DT, PageHead, Stat } from "../../../_c/ui";
+
+const PAY: Record<string, [string, "ok" | "warn" | "bad"]> = { pending: ["در انتظار", "warn"], approved: ["تأیید شده", "ok"], rejected: ["رد شده", "bad"] };
 
 export default async function UserPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -17,30 +22,33 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
   ]);
   return (
     <>
-      <h2>کاربر <span className="ltr">{u.id}</span> {u.username && <span className="mut ltr">@{u.username}</span>}</h2>
-      <div className="grid">
-        <div className="card"><div className="k">موجودی</div><div className="v">{num(u.balance)}</div></div>
-        <div className="card"><div className="k">عضویت</div><div>{when(u.created_at)}</div></div>
-        <div className="card"><div className="k">معرف</div><div>{u.referrer_id ? <a className="ltr" href={`/admin/users/${u.referrer_id}`}>{u.referrer_id}</a> : "—"}</div></div>
-        <div className="card"><div className="k">زیرمجموعه‌ها (پورسانت)</div><div>{num(refs?.sum)} تومان</div></div>
+      <div className="card row" style={{ flexWrap: "nowrap", gap: 14 }}>
+        <Avatar name={u.username} />
+        <div style={{ minWidth: 0 }}>
+          <b className="ltr" style={{ fontSize: 17 }}>{u.username ? `@${u.username}` : "بدون یوزرنیم"}</b>
+          <div className="k ltr">ID {u.id}</div>
+        </div>
       </div>
-      <div className="card"><b>تغییر موجودی</b> <span className="mut">(مبلغ منفی = کاهش؛ موجودی منفی نمی‌شود)</span>
-        <MiniForm url={`/api/admin/users/${u.id}/balance`} submit="اعمال" fields={[{ name: "amount", type: "number", label: "مبلغ (تومان)", value: "" }, { name: "notify", type: "checkbox", label: "اطلاع به کاربر در ربات", value: 1 }]} /></div>
-      <h3>سرویس‌ها</h3>
-      <div className="tw"><table><thead><tr><th>#</th><th>پلن</th><th>دیتاسنتر</th><th>IP</th><th>وضعیت</th><th>پرداخت</th><th>تاریخ</th></tr></thead><tbody>
-        {svcs.map((s) => (<tr key={s.id}><td><a href={`/admin/services?q=${s.id}`}>{s.id}</a></td><td>{s.plan}</td><td>{s.datacenter}</td><td className="ltr">{s.ip ?? "—"}</td><td>{s.status}/{s.power}</td><td>{s.billing_mode === "monthly" ? "ماهانه" : "ساعتی"}</td><td>{when(s.created_at)}</td></tr>))}
-        {svcs.length === 0 && <tr><td colSpan={7} className="mut">—</td></tr>}
-      </tbody></table></div>
-      <h3>پرداخت‌ها</h3>
-      <div className="tw"><table><thead><tr><th>#</th><th>مبلغ</th><th>وضعیت</th><th>تاریخ</th></tr></thead><tbody>
-        {pays.map((p) => (<tr key={p.id}><td>{p.id}</td><td>{num(p.amount)}</td><td>{p.status}</td><td>{when(p.created_at)}</td></tr>))}
-        {pays.length === 0 && <tr><td colSpan={4} className="mut">—</td></tr>}
-      </tbody></table></div>
-      <h3>تغییرهای دستی موجودی</h3>
-      <div className="tw"><table><thead><tr><th>مبلغ</th><th>موجودی بعد</th><th>ادمین</th><th>تاریخ</th></tr></thead><tbody>
-        {adjs.map((a) => (<tr key={a.id}><td className="ltr">{a.amount > 0 ? "+" : ""}{num(a.amount)}</td><td>{num(a.balance_after)}</td><td className="ltr">{a.admin_id}</td><td>{when(a.created_at)}</td></tr>))}
-        {adjs.length === 0 && <tr><td colSpan={4} className="mut">—</td></tr>}
-      </tbody></table></div>
+      <div className="stats">
+        <Stat icon={Wallet} label="موجودی (تومان)" value={num(u.balance)} />
+        <Stat icon={CalendarDays} label="عضویت" value={<span style={{ fontSize: 15 }}>{when(u.created_at)}</span>} />
+        <Stat icon={UserRound} label="معرف" value={u.referrer_id ? <Link className="ltr" href={`/admin/users/${u.referrer_id}`}>{u.referrer_id}</Link> : "—"} />
+        <Stat icon={Gift} label="پورسانت زیرمجموعه‌ها" value={num(refs?.sum)} sub={`${num(refs?.n)} مورد · تومان`} />
+      </div>
+      <div className="card">
+        <div className="ch"><div className="ct"><Wallet size={18} />تغییر موجودی</div></div>
+        <p className="k" style={{ marginTop: -6 }}>مبلغ منفی = کاهش؛ موجودی هیچ‌وقت منفی نمی‌شود.</p>
+        <MiniForm url={`/api/admin/users/${u.id}/balance`} submit="اعمال تغییر" fields={[{ name: "amount", type: "number", label: "مبلغ (تومان)", value: "" }, { name: "notify", type: "checkbox", label: "اطلاع به کاربر در ربات", value: 1 }]} />
+      </div>
+      <PageHead title="سرویس‌ها" />
+      <DT head={["#", "پلن", "دیتاسنتر", "IP", "وضعیت", "پرداخت", "تاریخ"]} empty="سرویسی ندارد." rows={svcs.map((s) => ({
+        key: s.id,
+        cells: [<Link key="i" href={`/admin/services?q=${s.id}`}>{num(s.id)}</Link>, s.plan, s.datacenter, <span key="p" className="ltr mono">{s.ip ?? "—"}</span>, <Badge key="s" tone={s.status === "active" ? "ok" : s.status === "failed" ? "bad" : "warn"}>{s.status}/{s.power}</Badge>, s.billing_mode === "monthly" ? "ماهانه" : "ساعتی", <span key="d" className="mut">{when(s.created_at)}</span>],
+      }))} />
+      <PageHead title="پرداخت‌ها" />
+      <DT head={["#", "مبلغ", "وضعیت", "تاریخ"]} empty="پرداختی ندارد." rows={pays.map((p) => ({ key: p.id, cells: [num(p.id), <b key="a">{num(p.amount)}</b>, <Badge key="s" tone={PAY[p.status]?.[1] ?? ""}>{PAY[p.status]?.[0] ?? p.status}</Badge>, <span key="d" className="mut">{when(p.created_at)}</span>] }))} />
+      <PageHead title="تغییرهای دستی موجودی" />
+      <DT head={["مبلغ", "موجودی بعد", "ادمین", "تاریخ"]} empty="تغییری ثبت نشده." rows={adjs.map((a) => ({ key: a.id, cells: [<b key="a" className={`ltr ${a.amount > 0 ? "pos" : "neg"}`}>{a.amount > 0 ? "+" : ""}{num(a.amount)}</b>, num(a.balance_after), <span key="i" className="ltr mut">{a.admin_id}</span>, <span key="d" className="mut">{when(a.created_at)}</span>] }))} />
     </>
   );
 }

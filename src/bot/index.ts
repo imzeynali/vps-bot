@@ -17,12 +17,12 @@ import { registerAdmin } from "./handlers/admin";
 import { registerAdminVirt } from "./handlers/adminVirt";
 import { registerAdminCatalog } from "./handlers/adminCatalog";
 import { registerAdminPanel } from "./handlers/adminPanel";
+import { registerAdminMiniApp } from "./adminMiniApp";
 import { registerAdminGroup } from "./handlers/adminGroup";
 import { registerAdminDatacenters } from "./handlers/adminDatacenters";
 import { registerAdminApi } from "./handlers/adminApi";
 import { registerAdminBandwidth } from "./handlers/adminBandwidth";
 import { registerUserReport } from "./handlers/userReport";
-import { registerAdminWebLogin } from "./handlers/adminWebLogin";
 
 const g = globalThis as unknown as { __bot?: Bot<BotContext> };
 
@@ -44,8 +44,8 @@ function createBot(): Bot<BotContext> {
     await next();
   });
 
+  registerAdminMiniApp(bot); // دکمه‌ی منوی مینی‌اپ برای ادمین‌ها
   installPremiumButtons(bot); // ایموجی پرمیوم روی همه‌ی دکمه‌های inline (مبدل API)
-  registerAdminWebLogin(bot); // /start wl_<id> ← تأیید ورود پنل وب (قبل از registerStart)
   registerStart(bot);
   registerPremiumEmoji(bot);
   registerPremiumButtonsAdmin(bot); // /emojibtn /emojimap /emojivar (پک دکمه‌ها)

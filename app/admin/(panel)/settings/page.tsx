@@ -8,11 +8,15 @@ export default async function Settings() {
     ["min_topup", "حداقل شارژ (تومان)", s.minTopup], ["min_balance_to_buy", "حداقل موجودی برای خرید (تومان)", s.minBalanceToBuy], ["ref_percent", "درصد پورسانت معرف", s.refPercent],
   ];
   return (
-    <>
-      <h2>تنظیمات ربات</h2>
-      <div className="card">{rows.map(([k, label, val]) => (
-        <div key={k} style={{ marginBottom: 12 }}><div className="k">{label}</div>
-          <MiniForm url="/api/admin/settings" submit="ذخیره" extra={{ key: k }} fields={[{ name: "value", label, value: val, width: "320px" }]} /></div>))}</div>
-    </>
+    <div className="card">
+      <div className="list">
+        {rows.map(([k, label, val]) => (
+          <div key={k} className="li" style={{ flexWrap: "wrap", alignItems: "center" }}>
+            <div style={{ minWidth: 190 }}><b>{label}</b></div>
+            <MiniForm url="/api/admin/settings" submit="ذخیره" extra={{ key: k }} fields={[{ name: "value", label, value: val, width: "320px" }]} />
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

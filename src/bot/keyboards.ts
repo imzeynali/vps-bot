@@ -1,5 +1,6 @@
 import { InlineKeyboard } from "grammy";
 import { config } from "@/lib/config";
+import { withPanelApp } from "./adminMiniApp";
 
 /**
  * منوی اصلی (چیدمان راست‌به‌چپ: اولین دکمه‌ی هر ردیف سمت راست است):
@@ -8,7 +9,7 @@ import { config } from "@/lib/config";
  *   [تیکت پشتیبانی]
  *   [قوانین]
  * «شارژ حساب» و «درآمدزایی» از صفحه‌ی «حساب کاربری» در دسترس‌اند.
- * اگر userId ادمین باشد، دکمه‌ی «پنل مدیریت» هم اضافه می‌شود.
+ * اگر userId ادمین باشد، دکمه‌ی «پنل مدیریت» (مینی‌اپ تلگرام) هم اضافه می‌شود.
  */
 export function mainMenu(userId?: number) {
   const kb = new InlineKeyboard()
@@ -20,7 +21,7 @@ export function mainMenu(userId?: number) {
     .text("🎫 تیکت پشتیبانی", "support")
     .row()
     .text("📜 قوانین", "terms");
-  if (userId !== undefined && config.admins.includes(userId)) kb.row().text("🛠 پنل مدیریت", "admin");
+  if (userId !== undefined && config.admins.includes(userId)) withPanelApp(kb.row()); // مینی‌اپ تلگرام (روی http: پنل متنی)
   return kb;
 }
 

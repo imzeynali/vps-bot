@@ -38,6 +38,7 @@
     "test:upcloud": "tsx test/upcloud-http.ts",
     "test:xzone": "tsx test/xzone-http.ts",
     "test:apiadmin": "tsx test/api-admin.ts",
+    "test:miniapp": "tsx test/miniapp-auth.ts",
     "test:buttons": "tsx test/premium-buttons.ts",
     "test:rich": "tsx test/rich.ts",
     "test:cgi": "tsx --env-file=.env.local test/cgi.ts",
@@ -45,10 +46,12 @@
   },
   "dependencies": {
     "grammy": "^1.30.0",
+    "lucide-react": "^1.94.0",
     "next": "^15.0.0",
     "pg": "^8.13.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "vazirmatn": "^33.0.3"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
