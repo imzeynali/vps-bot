@@ -84,7 +84,7 @@ async function showCgiList(ctx: BotContext, rows: ListRow[]) {
     ...named.map(({ r, name }): Block => ({ t: "btns", btns: [btn(`🖥 ${name} | ${cgiState(r)}`, r.status === "provisioning" ? "svcwait" : `svc:${r.id}`, cgiStyle(r))] })),
     { t: "btns", btns: [btn("➡️ بازگشت", "home")] },
   ];
-  await showRich(ctx, blocks);
+  await showRich(ctx, blocks, { native: true });
 }
 
 async function showCgiService(ctx: BotContext, s: ServiceRow & { external_id?: string | null }, toast?: string) {
@@ -115,7 +115,7 @@ async function showCgiService(ctx: BotContext, s: ServiceRow & { external_id?: s
     ...(s.billing_mode === "monthly" && s.trial && !s.trial_issue ? ([{ t: "btns", btns: [btn("⚠️ گزارش مشکل (دوره تست)", `svcprob:${s.id}`)] }] as Block[]) : []),
     { t: "btns", btns: [btn("🗑 حذف سرور", `del:${s.id}`, "danger"), btn("➡️ سرورهای من", "services")] },
   ];
-  await showRich(ctx, blocks, { toast });
+  await showRich(ctx, blocks, { toast, native: true });
 }
 
 async function showService(ctx: BotContext, id: number, toast?: string) {

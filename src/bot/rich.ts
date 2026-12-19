@@ -60,6 +60,21 @@ export function toFallback(blocks: Block[], extra?: InlineKeyboard): { text: str
   return { text: lines.join("\n\n").slice(0, 4000), kb: new InlineKeyboard(rows as never) }; // بدون ردیف خالی انتهایی
 }
 
+/**
+ * دکمه‌های داخل متن (tg-button) را از Block[] جدا می‌کند و به کیبورد inline اصلی پیام می‌دهد؛
+ * این دکمه‌ها زیر پیام و با رنگ کامل (primary=آبی، success=سبز، danger=قرمز) نمایش داده می‌شوند.
+ */
+export function splitButtons(blocks: Block[], extra?: InlineKeyboard): { body: Block[]; kb: InlineKeyboard } {
+  const rows: Array<Array<Record<string, unknown>>> = [];
+  const body: Block[] = [];
+  for (const b of blocks) {
+    if (b.t === "btns") for (const row of chunk(b.btns, 3)) rows.push(row.map((x) => ({ text: x.text, callback_data: x.data, ...(x.style ? { style: x.style } : {}) })));
+    else body.push(b);
+  }
+  for (const row of extra?.inline_keyboard ?? []) if (row.length) rows.push([...row] as unknown as Array<Record<string, unknown>>);
+  return { body, kb: new InlineKeyboard(rows as never) };
+}
+
 // ───────── ارسال/ویرایش ─────────
 type Raw = Record<string, (p: Record<string, unknown>) => Promise<unknown>>;
 const g = globalThis as unknown as { __richDownUntil?: number };
@@ -76,7 +91,13 @@ const isMethodMissing = (e: unknown) => e instanceof GrammyError && (e.error_cod
  * یک صفحه‌ی rich را نشان می‌دهد: در callback همان پیام را ویرایش می‌کند (اگر ممکن نبود پیام تازه می‌فرستد و قبلی را پاک می‌کند)،
  * وگرنه sendRichMessage. اگر rich رد شد، همان صفحه به شکل متن + کیبورد معمولی نمایش داده می‌شود.
  */
-export async function showRich(ctx: BotContext, blocks: Block[], opts: { kb?: InlineKeyboard; toast?: string } = {}): Promise<void> {
+export async function showRich(ctx: BotContext, blocks: Block[], opts: { kb?: InlineKeyboard; toast?: string; native?: boolean } = {}): Promise<void> {
+  if (opts.native) {
+    // دکمه‌ها به‌صورت کیبورد inline رنگی (نه داخل متن rich)
+    const sp = splitButtons(blocks, opts.kb);
+    blocks = sp.body;
+    opts = { ...opts, kb: sp.kb, native: false };
+  }
   const cq = ctx.callbackQuery;
   const answer = () => (cq ? ctx.answerCallbackQuery(opts.toast ? { text: opts.toast } : undefined).catch(() => {}) : Promise.resolve());
   const chatId = ctx.chat?.id ?? cq?.message?.chat.id;
