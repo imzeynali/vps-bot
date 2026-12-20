@@ -48,12 +48,17 @@ export interface FlowAdapter {
   direct?: boolean;
   /** قبل از نمایش ورودی دیتاسنتر اجرا می‌شود (مثلاً تکمیل خودکار کاتالوگ) */
   prepare?: () => Promise<void>;
+  /** فیلتر «میزان ترافیک» (گیگابایت؛ -1 = نامحدود؛ null = نامشخص ← فقط زیر «همه»). نبودن = بدون فیلتر ترافیک */
+  trafficOf?: (p: FlowPlan) => number | null;
   /** جدول اختصاصی سرورها (به‌جای ستون‌های پیش‌فرض): سرستون، خانه‌های هر پلن و متن دکمه‌ی خرید */
   table?: { head: string[]; cells(p: FlowPlan): string[]; buyLabel(p: FlowPlan): string };
   purchaseMeta(label: string): { bandwidth?: number; label: string; network?: string };
 }
 
 const MAX_COUNTRY_BTNS = 6;
+const TRAF_UNLIM = 999_999; // نامحدود در callback_data
+/** ترافیک گیگابایت ← «۵۰۰GB» / «۲TB» / «نامحدود» */
+export const trafLabel = (gb: number) => (gb === TRAF_UNLIM || gb === -1 ? "نامحدود" : gb >= 1024 && gb % 1024 === 0 ? `${gb / 1024}TB` : `${gb}GB`);
 const PAGE = 15; // تعداد پلن در هر صفحه‌ی Rich (محدودیت اندازه/بلوک تلگرام)
 const chunk = <T,>(a: T[], n: number): T[][] => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
 const stripFlag = (t: string) => t.replace(/^\p{Regional_Indicator}{2}\s*/u, "");
@@ -152,7 +157,7 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
   });
 
   // ── ۳) انتخاب سرور: فیلتر هسته/رم + جدول + دکمه‌ی خرید هر پلن (صفحه‌بندی ۱۵تایی) ──
-  async function showPlans(ctx: BotContext, lk: string, cores: number, ram: number, page: number) {
+  async function showPlans(ctx: BotContext, lk: string, cores: number, ram: number, page: number, traf = 0) {
     const loc = await A.location(lk);
     if (!loc) return alert(ctx, "لوکیشن نامعتبر");
     const all = await A.plans(loc).catch(() => null);
@@ -160,27 +165,33 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
     if (all.length === 0) return alert(ctx, "هنوز سرویسی برای این لوکیشن فعال نشده است.");
     const coreList = [...new Set(all.map((p) => p.cpu))].sort((a, b) => a - b);
     const ramList = [...new Set(all.map((p) => p.ram_gb))].sort((a, b) => b - a);
-    const rows = all.filter((p) => (!cores || p.cpu === cores) && (!ram || p.ram_gb === ram));
+    const tOf = (p: FlowPlan) => { const t = A.trafficOf?.(p); return t === undefined || t === null ? null : t === -1 ? TRAF_UNLIM : t; };
+    const trafList = A.trafficOf ? [...new Set(all.map(tOf).filter((t): t is number => t !== null))].sort((a, b) => a - b) : [];
+    const rows = all.filter((p) => (!cores || p.cpu === cores) && (!ram || p.ram_gb === ram) && (!traf || tOf(p) === traf));
     const pages = Math.max(1, Math.ceil(rows.length / PAGE));
     const pg = Math.min(Math.max(page, 0), pages - 1);
     const filterBtns = (vals: number[], cur: number, mk: (v: number) => string, to: (v: number) => string, avail: Set<number>): Block[] => {
       if (!A.allFilters) {
         return chunk(vals, 8).map((b): Block => ({ t: "btns", btns: b.map((v) => btn(`${v === cur ? "✓ " : ""}${mk(v)}`, to(v === cur ? 0 : v), v === cur ? "primary" : undefined)) }));
       }
-      // «همه» + مقدارها: همه‌ی انتخاب‌شده آبی، مقدار انتخاب‌شده سبز، گزینه‌ی بدون سرور (با فیلتر دیگر) بی‌رنگ و بدون اثر
+      // «همه» + مقدارها: همه‌ی انتخاب‌شده آبی، مقدار انتخاب‌شده سبز، گزینه‌ی بدون سرور (با فیلتر دیگر) حذف می‌شود
       const items = [btn(`همه${cur === 0 ? " 🔘" : ""}`, to(0), cur === 0 ? "primary" : undefined),
-        ...vals.map((v) => (v === cur ? btn(`${mk(v)} 🔘`, to(0), "success") : avail.has(v) ? btn(mk(v), to(v)) : btn(mk(v), `${P}:x`)))];
+        ...vals.flatMap((v) => (v === cur ? [btn(`${mk(v)} 🔘`, to(0), "success")] : avail.has(v) ? [btn(mk(v), to(v))] : []))]; // گزینه‌ی بدون سرور اصلاً نمایش داده نمی‌شود (قابل زدن نیست)
       return chunk(items, 8).map((b): Block => ({ t: "btns", btns: b }));
     };
-    const coreAvail = new Set(all.filter((p) => !ram || p.ram_gb === ram).map((p) => p.cpu));
-    const ramAvail = new Set(all.filter((p) => !cores || p.cpu === cores).map((p) => p.ram_gb));
+    const okT = (p: FlowPlan) => !traf || tOf(p) === traf;
+    const coreAvail = new Set(all.filter((p) => (!ram || p.ram_gb === ram) && okT(p)).map((p) => p.cpu));
+    const ramAvail = new Set(all.filter((p) => (!cores || p.cpu === cores) && okT(p)).map((p) => p.ram_gb));
+    const trafAvail = new Set(all.filter((p) => (!cores || p.cpu === cores) && (!ram || p.ram_gb === ram)).map(tOf).filter((t): t is number => t !== null));
+    const link = (c: number, r: number, t: number, pg = 0) => `${P}:p:${loc.key}:${c}:${r}:${pg}:${t}`;
     const blocks: Block[] = [
       { t: "h", text: `⚡ انتخاب سرور — ${A.title}` },
       { t: "p", html: `لوکیشن: ${esc(loc.title)} | ${A.allFilters ? rows.length : all.length} سرور فعال` },
       { t: "p", html: "⚡ تعداد هسته پردازنده:" },
-      ...filterBtns(coreList, cores, (v) => String(v), (v) => `${P}:p:${loc.key}:${v}:${ram}`, coreAvail),
+      ...filterBtns(coreList, cores, (v) => String(v), (v) => link(v, ram, traf), coreAvail),
       { t: "p", html: "🧠 میزان حافظه رم:" },
-      ...filterBtns(ramList, ram, (v) => `${v}GB`, (v) => `${P}:p:${loc.key}:${cores}:${v}`, ramAvail),
+      ...filterBtns(ramList, ram, (v) => `${v}GB`, (v) => link(cores, v, traf), ramAvail),
+      ...(A.trafficOf && trafList.length ? ([{ t: "p", html: "📶 میزان ترافیک:" }, ...filterBtns(trafList, traf, trafLabel, (v) => link(cores, ram, v), trafAvail)] as Block[]) : []),
     ];
     if (rows.length === 0) blocks.push({ t: "p", html: "هیچ سروری با این فیلتر پیدا نشد؛ فیلترها را ریست کنید." });
     rows.slice(pg * PAGE, (pg + 1) * PAGE).forEach((p, i) => {
@@ -196,15 +207,15 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
     });
     if (pages > 1) {
       blocks.push({ t: "p", html: `صفحه ${pg + 1} از ${pages} (${rows.length} سرور)` });
-      blocks.push({ t: "btns", btns: [...(pg > 0 ? [btn("◀️ قبلی", `${P}:p:${loc.key}:${cores}:${ram}:${pg - 1}`)] : []), ...(pg < pages - 1 ? [btn("بعدی ▶️", `${P}:p:${loc.key}:${cores}:${ram}:${pg + 1}`)] : [])] });
+      blocks.push({ t: "btns", btns: [...(pg > 0 ? [btn("◀️ قبلی", link(cores, ram, traf, pg - 1))] : []), ...(pg < pages - 1 ? [btn("بعدی ▶️", link(cores, ram, traf, pg + 1))] : [])] });
     }
     const foot = await A.footer?.();
     if (foot) blocks.push({ t: "p", html: foot });
-    blocks.push({ t: "btns", btns: [btn("🔄 ریست فیلترها", `${P}:p:${loc.key}:0:0`), ...(A.direct ? [] : [btn("🌍 تغییر لوکیشن / کشور", `${P}:cl`)])] });
+    blocks.push({ t: "btns", btns: [btn("🔄 ریست فیلترها", link(0, 0, 0)), ...(A.direct ? [] : [btn("🌍 تغییر لوکیشن / کشور", `${P}:cl`)])] });
     await showRich(ctx, blocks, { kb: backDc() });
   }
   bot.callbackQuery(`${P}:x`, (ctx) => alert(ctx, "با فیلتر انتخاب‌شده سروری با این مقدار وجود ندارد."));
-  bot.callbackQuery(re("p:([\\w-]+):(\\d+):(\\d+)(?::(\\d+))?"), (ctx) => showPlans(ctx, ctx.match[1]!, Number(ctx.match[2]), Number(ctx.match[3]), Number(ctx.match[4] ?? 0)));
+  bot.callbackQuery(re("p:([\\w-]+):(\\d+):(\\d+)(?::(\\d+))?(?::(\\d+))?"), (ctx) => showPlans(ctx, ctx.match[1]!, Number(ctx.match[2]), Number(ctx.match[3]), Number(ctx.match[4] ?? 0), Number(ctx.match[5] ?? 0)));
 
   // ── ۴) انتخاب توزیع سیستم‌عامل ──
   bot.callbackQuery(re("o:([\\w-]+):(\\d+)"), async (ctx) => {

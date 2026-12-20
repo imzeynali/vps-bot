@@ -3,7 +3,8 @@ import type { BotContext } from "../context";
 import { config, query, queryOne } from "@/core";
 import { cgiCatalog } from "@/datacenters/cgi";
 import { COUNTRY_ORDER, FAMILIES, OTHER_FAMILY, ccOfKey, familyOfImage, metaOf, prettyImage } from "@/datacenters/cgi/geo";
-import { registerRichBuy, type FlowAdapter, type FlowLoc, type FlowOs, type FlowPlan } from "./richBuy";
+import { fmt } from "../helpers";
+import { registerRichBuy, trafLabel, type FlowAdapter, type FlowLoc, type FlowOs, type FlowPlan } from "./richBuy";
 
 /**
  * جریان خرید CGI (آداپتور جریان مشترک Rich در richBuy.ts):
@@ -20,6 +21,13 @@ const PLAN_SQL = `SELECT p.*, b.hourly_price AS t_hourly, b.monthly_price AS t_m
     FROM plans p JOIN bandwidth_prices b ON b.plan_id = p.id AND b.mbps = $1 AND b.active
    WHERE p.datacenter='cgi' AND p.active AND p.dc_ref IS NOT NULL AND b.hourly_price > 0`;
 
+/** ترافیک پلن (GB) از plans.dc_data.traffic_gb که seed از extra_specs فلور CGI می‌خواند؛ -1 = نامحدود؛ ثبت‌نشده = null */
+const trafficOf = (p: FlowPlan): number | null => {
+  const t = (p as unknown as { dc_data?: { traffic_gb?: number } | null }).dc_data?.traffic_gb;
+  return typeof t === "number" ? t : null;
+};
+const monthlyOf = (p: FlowPlan) => p.monthly ?? Math.round(p.hourly * 720);
+
 const adapter: FlowAdapter = {
   id: "cgi",
   prefix: "cg",
@@ -32,6 +40,12 @@ const adapter: FlowAdapter = {
   countryOrder: COUNTRY_ORDER,
   country: (cc) => metaOf(cc),
   allFilters: true, // فیلتر «همه» + 🔘
+  trafficOf, // فیلتر «میزان ترافیک»
+  table: {
+    head: ["هارد", "رم", "هسته", "ترافیک", "قیمت ماهانه"],
+    cells: (p) => [`${p.disk_gb}GB SSD`, `${p.ram_gb}GB`, `${p.cpu} هسته`, trafficOf(p) === null ? "—" : trafLabel(trafficOf(p)!), `${fmt(monthlyOf(p))} ت`],
+    buyLabel: (p) => `🛒 خرید پلن ${p.cpu}C - ${p.ram_gb}GB (${fmt(monthlyOf(p))} ت)`,
+  },
   footer: () => "💡 <i>برای خرید هر سرور، روی دکمه خرید در جدول کلیک کنید.</i>",
   purchaseMeta: (label) => ({ bandwidth: mbps(), label }), // شبکه: هر رنج دارای آی‌پی آزاد (خودکار)؛ قیمت از ردیف پهنای باند
 
