@@ -58,7 +58,7 @@ export interface FlowAdapter {
 const MAX_COUNTRY_BTNS = 6;
 const TRAF_UNLIM = 999_999; // نامحدود در callback_data
 /** ترافیک گیگابایت ← «۵۰۰GB» / «۲TB» / «نامحدود» */
-export const trafLabel = (gb: number) => (gb === TRAF_UNLIM || gb === -1 ? "نامحدود" : gb >= 1024 && gb % 1024 === 0 ? `${gb / 1024}TB` : `${gb}GB`);
+export const trafLabel = (gb: number) => (gb === TRAF_UNLIM || gb === -1 ? "نامحدود" : gb >= 512 && gb % 512 === 0 ? `${gb / 1024}TB` : `${gb}GB`);
 const PAGE = 15; // تعداد پلن در هر صفحه‌ی Rich (محدودیت اندازه/بلوک تلگرام)
 const chunk = <T,>(a: T[], n: number): T[][] => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
 const stripFlag = (t: string) => t.replace(/^\p{Regional_Indicator}{2}\s*/u, "");
@@ -191,7 +191,7 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
       ...filterBtns(coreList, cores, (v) => String(v), (v) => link(v, ram, traf), coreAvail),
       { t: "p", html: "🧠 میزان حافظه رم:" },
       ...filterBtns(ramList, ram, (v) => `${v}GB`, (v) => link(cores, v, traf), ramAvail),
-      ...(A.trafficOf && trafList.length ? ([{ t: "p", html: "📶 میزان ترافیک:" }, ...filterBtns(trafList, traf, trafLabel, (v) => link(cores, ram, v), trafAvail)] as Block[]) : []),
+      ...(A.trafficOf && trafList.length ? ([{ t: "p", html: "📊 ترافیک ماهانه:" }, ...filterBtns(trafList, traf, trafLabel, (v) => link(cores, ram, v), trafAvail)] as Block[]) : []),
     ];
     if (rows.length === 0) blocks.push({ t: "p", html: "هیچ سروری با این فیلتر پیدا نشد؛ فیلترها را ریست کنید." });
     rows.slice(pg * PAGE, (pg + 1) * PAGE).forEach((p, i) => {

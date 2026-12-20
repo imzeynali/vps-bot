@@ -26,6 +26,11 @@ const trafficOf = (p: FlowPlan): number | null => {
   const t = (p as unknown as { dc_data?: { traffic_gb?: number } | null }).dc_data?.traffic_gb;
   return typeof t === "number" ? t : null;
 };
+/**
+ * ترافیک ماهانه‌ی پلن‌ها وقتی در extra_specs فلور نیست: به ترتیب پلن‌ها (رم ← هسته) از اولی تا آخری
+ * ۰٫۵، ۱، ۲، ۴ و ۴٫۵ ترابایت. برای تغییر، همین آرایه (گیگابایت) را ویرایش کنید.
+ */
+const TRAFFIC_BY_RANK_GB = [512, 1024, 2048, 4096, 4608];
 const monthlyOf = (p: FlowPlan) => p.monthly ?? Math.round(p.hourly * 720);
 
 const adapter: FlowAdapter = {
@@ -42,8 +47,8 @@ const adapter: FlowAdapter = {
   allFilters: true, // فیلتر «همه» + 🔘
   trafficOf, // فیلتر «میزان ترافیک»
   table: {
-    head: ["هارد", "رم", "هسته", "ترافیک", "قیمت ماهانه"],
-    cells: (p) => [`${p.disk_gb}GB SSD`, `${p.ram_gb}GB`, `${p.cpu} هسته`, trafficOf(p) === null ? "—" : trafLabel(trafficOf(p)!), `${fmt(monthlyOf(p))} ت`],
+    head: ["قیمت ماهانه", "رم", "هسته", "هارد", "ترافیک"], // مثل نمونه‌ی Hetzner: ترافیک سمت راست، قیمت سمت چپ
+    cells: (p) => [`${fmt(monthlyOf(p))} ت`, `${p.ram_gb}GB`, `${p.cpu} هسته`, `${p.disk_gb}GB SSD`, trafficOf(p) === null ? "—" : trafLabel(trafficOf(p)!)],
     buyLabel: (p) => `🛒 خرید پلن ${p.cpu}C - ${p.ram_gb}GB (${fmt(monthlyOf(p))} ت)`,
   },
   footer: () => "💡 <i>برای خرید هر سرور، روی دکمه خرید در جدول کلیک کنید.</i>",
@@ -59,7 +64,12 @@ const adapter: FlowAdapter = {
   async plans(loc) {
     const plans = await query<Row>(`${PLAN_SQL} ORDER BY p.ram_mb, p.cpu, p.id`, [mbps()]);
     const ok = await Promise.all(plans.map((p) => cgiCatalog.hasFlavor(loc.dc_ref, p.dc_ref!)));
-    return plans.filter((_, i) => ok[i]).map(toPlan);
+    // رتبه‌ی پلن در کل پلن‌های فعال CGI (نه فقط این لوکیشن) ← ترافیک ثابت هر پلن در همه‌ی لوکیشن‌ها
+    return plans.map((p, rank) => ({ p, rank })).filter((_, i) => ok[i]).map(({ p, rank }) => {
+      const dcData = (p as unknown as { dc_data?: { traffic_gb?: number } | null }).dc_data ?? {};
+      const traffic = dcData.traffic_gb ?? TRAFFIC_BY_RANK_GB[rank];
+      return { ...toPlan(p), dc_data: { ...dcData, ...(traffic !== undefined ? { traffic_gb: traffic } : {}) } } as FlowPlan;
+    });
   },
   async plan(id, loc) {
     const p = await queryOne<Row>(`${PLAN_SQL} AND p.id=$2`, [mbps(), id]);
