@@ -18,7 +18,7 @@ export class CgiError extends Error {
   }
 }
 
-type Service = "compute" | "network" | "image";
+type Service = "compute" | "network" | "image" | "metric";
 interface Session {
   token: string;
   expiresAt: number;
@@ -74,7 +74,8 @@ export const resetSession = () => {
 
 function endpoint(s: Session, type: Service, region: string): string {
   const svc = s.catalog.find((c) => c.type === type);
-  const ep = svc?.endpoints.find((e) => e.interface === "public" && (e.region === region || e.region_id === region));
+  let ep = svc?.endpoints.find((e) => e.interface === "public" && (e.region === region || e.region_id === region));
+  if (!ep && type === "metric") ep = svc?.endpoints.find((e) => e.interface === "public"); // Gnocchi معمولاً یک endpoint سراسری دارد
   if (!ep) throw new CgiError(`سرویس ${type} برای ریجن ${region} در کاتالوگ CGI پیدا نشد`, "config");
   return ep.url.replace(/\/+$/, "");
 }
@@ -97,6 +98,11 @@ export interface CallOpts {
   query?: Record<string, string>;
   /** ریجن هدف (پیش‌فرض: CGI_REGION). یک توکن Keystone برای همه‌ی ریجن‌ها معتبر است. */
   region?: string;
+}
+
+/** نوع سرویس‌های کاتالوگ (برای عیب‌یابی ترافیک: آیا metric/gnocchi هست؟) */
+export async function catalogTypes(): Promise<string[]> {
+  return (await session()).catalog.map((c) => c.type).sort();
 }
 
 /** ریجن‌های موجود در کاتالوگ توکن (برای ابزارهای کشف) */

@@ -9,6 +9,7 @@ import type { ServiceRow } from "@/lib/types";
 import { alert, esc, fmt, show, specText, uid } from "../helpers";
 import { backKb } from "../keyboards";
 import { btn, showRich, type Block, type Style } from "../rich";
+import { pollService, usageText } from "@/lib/cgiTraffic";
 import { getDatacenter } from "@/datacenters";
 import { ensureLabel, svcLabel } from "@/lib/svcName";
 
@@ -90,6 +91,7 @@ async function showCgiList(ctx: BotContext, rows: ListRow[]) {
 async function showCgiService(ctx: BotContext, s: ServiceRow & { external_id?: string | null }, toast?: string) {
   const name = await ensureLabel(s);
   const meta = (s.dc_meta ?? {}) as { region?: string };
+  const tr = await pollService(s.id).catch(() => null); // مصرف ترافیک از CGI (حداکثر هر ۶۰ ثانیه)
   const billing = s.billing_mode === "monthly" ? `ماهانه (${fmt(s.monthly_price ?? 0)} تومان/ماه)` : `ساعتی (${fmt(s.hourly_price)} تومان/ساعت)`;
   const blocks: Block[] = [
     { t: "h", text: `🖥 مدیریت سرور — ${name}` },
@@ -105,6 +107,7 @@ async function showCgiService(ctx: BotContext, s: ServiceRow & { external_id?: s
         ["🌐 آی‌پی (IP)", s.ip ?? "—"],
         ["👤 نام کاربری", s.login_user ?? "—"],
         ["🔐 رمز عبور", s.login_pass ?? "—"],
+        ["📊 مصرف ترافیک", tr ? `${usageText(tr)}${tr.stale ? " (قدیمی)" : ""}` : "نامشخص"],
         ["⏱ نوع محاسبه", billing],
       ],
     },
@@ -112,6 +115,7 @@ async function showCgiService(ctx: BotContext, s: ServiceRow & { external_id?: s
     // ردیف ۱: خاموش/روشن + ریبوت — ردیف ۲: ریبیلد — (اختیاری) گزارش مشکل — آخر: حذف + بازگشت
     { t: "btns", btns: [s.power === "on" ? btn("⏹ خاموش", `pw:${s.id}:off`, "danger") : btn("▶️ روشن", `pw:${s.id}:on`, "success"), btn("🔄 ریبوت", `pw:${s.id}:reboot`, "primary")] },
     { t: "btns", btns: [btn("♻️ ریبیلد", `rb:${s.id}`, "danger")] },
+    { t: "btns", btns: [btn("📊 خرید ترافیک", `ctr:m:${s.id}`, "success")] },
     ...(s.billing_mode === "monthly" && s.trial && !s.trial_issue ? ([{ t: "btns", btns: [btn("⚠️ گزارش مشکل (دوره تست)", `svcprob:${s.id}`)] }] as Block[]) : []),
     { t: "btns", btns: [btn("🗑 حذف سرور", `del:${s.id}`, "danger"), btn("➡️ سرورهای من", "services")] },
   ];

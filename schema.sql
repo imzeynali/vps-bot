@@ -191,3 +191,26 @@ CREATE TABLE IF NOT EXISTS admin_audit (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit(created_at DESC);
+
+-- ترافیک مصرفی سرویس‌های CGI (شمارنده‌ی تجمعی از CGI ← مصرف دوره‌ی ۳۰ روزه) و خرید ترافیک اضافه
+CREATE TABLE IF NOT EXISTS traffic_usage (
+    service_id    INT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
+    period_start  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    used_bytes    BIGINT NOT NULL DEFAULT 0,
+    last_counter  BIGINT,
+    last_read_at  TIMESTAMPTZ,
+    base_gb       INT NOT NULL DEFAULT 0,
+    extra_gb      INT NOT NULL DEFAULT 0,
+    notified_80   BOOLEAN NOT NULL DEFAULT FALSE,
+    notified_100  BOOLEAN NOT NULL DEFAULT FALSE,
+    source        TEXT
+);
+CREATE TABLE IF NOT EXISTS traffic_purchases (
+    id          SERIAL PRIMARY KEY,
+    service_id  INT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+    user_id     BIGINT NOT NULL,
+    gb          INT NOT NULL,
+    amount      BIGINT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_traffic_purchases_service ON traffic_purchases(service_id);

@@ -1,4 +1,5 @@
 import { config, query, queryOne } from "@/core";
+import { TRAFFIC_GB_BY_SPEC, specKey } from "./tiers";
 import { call } from "./http";
 import { COUNTRIES, EXCLUDE_RE, LEGACY_CODES, buildTitles, ccOfCode, familyOfImage, osKeyOf, prettyImage, splitMapValue } from "./geo";
 
@@ -21,13 +22,13 @@ interface Image { id: string; name: string; status: string }
  */
 export const BURST_MAX_CORES = 4;
 export const BURST_MONTHLY: Record<string, number> = {
-  "1-1-10": 938_000,
-  "1-2-20": 1_506_000,
+  "1-1-10": 1_015_200,
+  "1-2-20": 1_526_400,
   "1-4-30": 2_258_000,
-  "2-4-40": 2_634_000,
+  "2-4-40": 3_571_200,
   "2-8-50": 4_144_000,
-  "2-8-80": 4_900_000,
-  "3-8-80": 5_656_000,
+  "2-8-80": 8_064_000,
+  "3-8-80": 11_088_000,
 };
 const isBurstable = (f: Flavor) => /^hostvds-/i.test(f.name) && f.vcpus <= BURST_MAX_CORES;
 const burstMonthly = (f: Flavor): number | undefined => (isBurstable(f) ? BURST_MONTHLY[`${f.vcpus}-${Math.max(1, Math.round(f.ram / 1024))}-${f.disk}`] : undefined);
@@ -121,7 +122,8 @@ export async function seedCatalog(regionMap: Record<string, string> = parseRegio
       ))!;
       created++;
     }
-    const tr = trafficFromSpecs(specsOf.get(f.name));
+    // ترافیک: جدول ثابت مشخصات (tiers.ts) اولویت دارد، وگرنه extra_specs فلور
+    const tr = TRAFFIC_GB_BY_SPEC[specKey(f.vcpus, Math.max(1, Math.round(f.ram / 1024)), f.disk)] ?? trafficFromSpecs(specsOf.get(f.name));
     if (tr !== null) {
       trafficFound++;
       await query("UPDATE plans SET dc_data = COALESCE(dc_data,'{}'::jsonb) || jsonb_build_object('traffic_gb', $2::int) WHERE id=$1", [plan.id, tr]);

@@ -39,6 +39,8 @@
     "test:xzone": "tsx test/xzone-http.ts",
     "test:apiadmin": "tsx test/api-admin.ts",
     "test:miniapp": "tsx test/miniapp-auth.ts",
+    "test:cgitraffic": "tsx test/cgi-traffic.ts",
+    "cgi:traffic-probe": "tsx scripts/cgi-traffic-probe.ts",
     "test:buttons": "tsx test/premium-buttons.ts",
     "test:rich": "tsx test/rich.ts",
     "test:cgi": "tsx --env-file=.env.local test/cgi.ts",

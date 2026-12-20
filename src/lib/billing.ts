@@ -5,6 +5,7 @@ import { powerAction } from "./provider";
 import { recoverStuck } from "./provisioning";
 import { codes, esc, payerInfo, report, reportError, stamp } from "./adminGroup";
 import { maybeSendServerReport } from "./serverReport";
+import { pollAllTraffic } from "./cgiTraffic";
 
 const n = (x: number) => x.toLocaleString("en-US");
 const TZ = "Asia/Tehran";
@@ -127,6 +128,7 @@ export async function runBilling(api: Api) {
   await recoverStuck(api).catch((e) => console.error("recoverStuck error", e));
   await warnUpcoming(api).catch((e) => console.error("warnUpcoming error", e));
   await maybeSendServerReport(api).catch((e) => console.error("server report error", e));
+  await pollAllTraffic(api).catch((e) => console.error("traffic poll error", e)); // مصرف ترافیک CGI + هشدار ۸۰٪/۱۰۰٪
 
   const due = await query<{ id: number; mode: string }>(
     `SELECT id, billing_mode AS mode FROM services
