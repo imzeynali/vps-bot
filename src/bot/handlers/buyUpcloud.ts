@@ -4,17 +4,19 @@ import { query, queryOne } from "@/core";
 import { COUNTRY_ORDER, FAMILIES, OTHER_FAMILY, metaOf } from "@/datacenters/cgi/geo";
 import { ccOfZone } from "@/datacenters/upcloud/geo";
 import { familyOfTemplate } from "@/datacenters/upcloud/seed";
-import { registerRichBuy, type FlowAdapter, type FlowLoc, type FlowOs, type FlowPlan } from "./richBuy";
+import { fmt } from "../helpers";
+import { TRAF_UNLIM, registerRichBuy, type FlowAdapter, type FlowLoc, type FlowOs, type FlowPlan } from "./richBuy";
 
 /**
  * جریان خرید UpCloud (آداپتور جریان مشترک Rich در richBuy.ts):
  *  - لوکیشن = زون؛ کشور از پیشوند زون (fi-hel1 ← فنلاند، uk-lon1 ← انگلستان)
- *  - همه‌ی پلن‌های فعال و قیمت‌دار؛ جدول هارد/رم/هسته/قیمت (بدون ستون «پلن») با فیلتر «همه» و صفحه‌بندی
+ *  - همه‌ی پلن‌های فعال و قیمت‌دار؛ جدول مثل CGI (ترافیک «نامحدود»)، فیلترها با «همه»، فیلتر ترافیک روی «نامحدود»، و صفحه‌بندی
  *  - سیستم‌عامل‌ها از تمپلیت‌ها؛ فقط تمپلیت‌هایی که اندازه‌شان از دیسک پلن بیشتر نیست (os_templates.osid = اندازه‌ی تمپلیت به GB)
  */
 const toLoc = (r: { key: string; title: string; dc_ref: string }): FlowLoc => ({ ...r, cc: ccOfZone(r.dc_ref) });
 type Row = Omit<FlowPlan, "hourly" | "monthly"> & { t_hourly: number; t_monthly: number | null };
 const toPlan = (r: Row): FlowPlan => ({ ...r, hourly: r.t_hourly, monthly: r.t_monthly });
+const monthlyOf = (p: FlowPlan) => p.monthly ?? Math.round(p.hourly * 720);
 const PLAN_SQL = `SELECT p.*, p.hourly_price AS t_hourly, p.monthly_price AS t_monthly FROM plans p
    WHERE p.datacenter='upcloud' AND p.active AND p.dc_ref IS NOT NULL AND p.hourly_price > 0 AND p.disk_gb > 0
      AND (p.dc_data->'zones' IS NULL OR p.dc_data->'zones' = 'null'::jsonb OR p.dc_data->'zones' @> to_jsonb($1::text))`; // پلن فقط در زون‌هایی که API اعلام کرده
@@ -26,7 +28,15 @@ const adapter: FlowAdapter = {
   entry: "dc:upcloud",
   problem: "⚠️ ارتباط با دیتاسنتر برقرار نشد؛ کمی بعد دوباره تلاش کنید.",
   namePrefix: "up",
-  allFilters: true, // فیلتر «همه» + 🔘 مثل CGI؛ جدول بدون ستون «پلن»
+  allFilters: true, // فیلتر «همه» + 🔘 مثل CGI
+  trafficOf: () => -1, // ترافیک همه‌ی پلن‌ها نامحدود است ← فیلتر «ترافیک ماهانه» با گزینه‌ی «نامحدود»
+  defaultTraf: TRAF_UNLIM, // فیلتر ترافیک از ابتدا روی «نامحدود»
+  table: { // جدول مثل CGI (ترافیک: نامحدود)
+    head: ["قیمت ماهانه", "رم", "هسته", "هارد", "ترافیک"],
+    cells: (p) => [`${fmt(monthlyOf(p))} ت`, `${p.ram_gb}GB`, `${p.cpu} هسته`, `${p.disk_gb}GB SSD`, "نامحدود"],
+    buyLabel: (p) => `🛒 خرید پلن ${p.cpu}C - ${p.ram_gb}GB (${fmt(monthlyOf(p))} ت)`,
+  },
+  footer: () => "💡 <i>برای خرید هر سرور، روی دکمه خرید در جدول کلیک کنید.</i><br>📊 ترافیک این سرورها نامحدود است.",
   families: FAMILIES,
   other: OTHER_FAMILY,
   countryOrder: COUNTRY_ORDER,

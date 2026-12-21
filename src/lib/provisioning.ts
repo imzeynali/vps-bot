@@ -97,7 +97,7 @@ async function activate(api: Api, serviceId: number, res: ProvisionResult): Prom
     `SELECT p.name AS plan, p.cpu, p.ram_gb, p.disk_gb, s.location, s.os, s.dc_meta AS meta, s.datacenter FROM services s JOIN plans p ON p.id = s.plan_id WHERE s.id=$1`,
     [serviceId],
   );
-  await tell(api, row.user_id, credentials({ ...row, cgi: d?.datacenter === "cgi", detail: d ?? undefined }));
+  await tell(api, row.user_id, credentials({ ...row, cgi: ["cgi", "upcloud", "xzone"].includes(d?.datacenter ?? ""), detail: d ?? undefined }));
   void report(
     api,
     "servers",

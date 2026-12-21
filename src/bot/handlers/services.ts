@@ -69,7 +69,10 @@ function serviceText(s: ServiceRow) {
 }
 
 
-// ───────── CGI: صفحه‌های rich (sendRichMessage) ─────────
+// ───────── CGI / UpCloud / X-Zone: صفحه‌های rich (sendRichMessage) ─────────
+// هر سه یک قالب مدیریت دارند؛ فقط CGI ترافیک محدود دارد (مصرف + خرید ترافیک). UpCloud و X-Zone نامحدودند و مصرف ترافیکشان نشان داده نمی‌شود.
+const RICH_PREFIX: Record<string, string> = { cgi: "cgi", upcloud: "up", xzone: "xz" }; // پیشوند نام یکتای سرور
+const isRich = (dc: string | null | undefined) => !!dc && dc in RICH_PREFIX;
 const cgiState = (r: { status: string; power: string }) => (r.status === "provisioning" ? "در انتظار" : r.power === "on" ? "روشن" : "خاموش");
 const cgiStyle = (r: { status: string; power: string }): Style => (r.status === "provisioning" ? "primary" : r.power === "on" ? "success" : "danger");
 const cut = (t: string, n: number) => (t.length > n ? t.slice(0, n) : t);
@@ -77,7 +80,7 @@ const cut = (t: string, n: number) => (t.length > n ? t.slice(0, n) : t);
 interface ListRow { id: number; user_id: number; plan_name: string; power: string; ip: string | null; status: string; datacenter: string; dc_meta: { label?: string } | null }
 
 async function showCgiList(ctx: BotContext, rows: ListRow[]) {
-  const named = await Promise.all(rows.map(async (r) => ({ r, name: r.datacenter === "cgi" ? await ensureLabel(r) : r.dc_meta?.label ?? `${r.plan_name}-${r.id.toString(36)}` })));
+  const named = await Promise.all(rows.map(async (r) => ({ r, name: isRich(r.datacenter) ? await ensureLabel(r, RICH_PREFIX[r.datacenter]) : r.dc_meta?.label ?? `${r.plan_name}-${r.id.toString(36)}` })));
   const blocks: Block[] = [
     { t: "h", text: "🖥 سرورهای من" },
     { t: "table", head: ["📡 وضعیت", "🌐 آیپی", "🖥 نام سرور"], rows: named.map(({ r, name }) => [cgiState(r), r.ip ?? "-", cut(name, 24)]) },
@@ -89,9 +92,11 @@ async function showCgiList(ctx: BotContext, rows: ListRow[]) {
 }
 
 async function showCgiService(ctx: BotContext, s: ServiceRow & { external_id?: string | null }, toast?: string) {
-  const name = await ensureLabel(s);
+  const dc = s.datacenter ?? "cgi";
+  const name = await ensureLabel(s, RICH_PREFIX[dc] ?? "cgi");
   const meta = (s.dc_meta ?? {}) as { region?: string };
-  const tr = await pollService(s.id).catch(() => null); // مصرف ترافیک از CGI (حداکثر هر ۶۰ ثانیه)
+  const limited = dc === "cgi"; // فقط CGI ترافیک محدود دارد
+  const tr = limited ? await pollService(s.id).catch(() => null) : null; // مصرف ترافیک از CGI (حداکثر هر ۶۰ ثانیه)
   const billing = s.billing_mode === "monthly" ? `ماهانه (${fmt(s.monthly_price ?? 0)} تومان/ماه)` : `ساعتی (${fmt(s.hourly_price)} تومان/ساعت)`;
   const blocks: Block[] = [
     { t: "h", text: `🖥 مدیریت سرور — ${name}` },
@@ -100,22 +105,22 @@ async function showCgiService(ctx: BotContext, s: ServiceRow & { external_id?: s
       rows: [
         ["🆔 شناسه", s.external_id ?? "—"],
         ["📡 وضعیت", s.power === "on" ? "روشن" : "خاموش"],
-        ["🏢 دیتاسنتر", getDatacenter(s.datacenter ?? "cgi")?.title ?? "CGI"],
+        ["🏢 دیتاسنتر", getDatacenter(dc)?.title ?? "CGI"],
         ["🌍 لوکیشن", `${s.location ?? "—"}${meta.region ? ` (${meta.region})` : ""}`],
         ["🧩 پلن", `${s.plan_name} (${s.cpu}-${s.ram_gb})`],
         ["🐧 سیستم‌عامل", s.os ?? "—"],
         ["🌐 آی‌پی (IP)", s.ip ?? "—"],
         ["👤 نام کاربری", s.login_user ?? "—"],
         ["🔐 رمز عبور", s.login_pass ?? "—"],
-        ["📊 مصرف ترافیک", tr ? `${usageText(tr)}${tr.stale ? " (قدیمی)" : ""}` : "نامشخص"],
+        ...(limited ? [["📊 مصرف ترافیک", tr ? `${usageText(tr)}${tr.stale ? " (قدیمی)" : ""}` : "نامشخص"]] : []),
         ["⏱ نوع محاسبه", billing],
       ],
     },
     ...(s.billing_mode === "monthly" ? ([{ t: "p", html: monthlyText(s).replace(/\n/g, "<br>") }] as Block[]) : []),
     // ردیف ۱: خاموش/روشن + ریبوت — ردیف ۲: ریبیلد — (اختیاری) گزارش مشکل — آخر: حذف + بازگشت
     { t: "btns", btns: [s.power === "on" ? btn("⏹ خاموش", `pw:${s.id}:off`, "danger") : btn("▶️ روشن", `pw:${s.id}:on`, "success"), btn("🔄 ریبوت", `pw:${s.id}:reboot`, "primary")] },
-    { t: "btns", btns: [btn("♻️ ریبیلد", `rb:${s.id}`, "danger")] },
-    { t: "btns", btns: [btn("📊 خرید ترافیک", `ctr:m:${s.id}`, "success")] },
+    ...(dc === "upcloud" ? [] : ([{ t: "btns", btns: [btn("♻️ ریبیلد", `rb:${s.id}`, "danger")] }] as Block[])), // UpCloud نصب مجدد OS ندارد
+    ...(limited ? ([{ t: "btns", btns: [btn("📊 خرید ترافیک", `ctr:m:${s.id}`, "success")] }] as Block[]) : []),
     ...(s.billing_mode === "monthly" && s.trial && !s.trial_issue ? ([{ t: "btns", btns: [btn("⚠️ گزارش مشکل (دوره تست)", `svcprob:${s.id}`)] }] as Block[]) : []),
     { t: "btns", btns: [btn("🗑 حذف سرور", `del:${s.id}`, "danger"), btn("➡️ سرورهای من", "services")] },
   ];
@@ -130,7 +135,7 @@ async function showService(ctx: BotContext, id: number, toast?: string) {
     s = await getOwnActive(uid(ctx), id);
   }
   if (!s) return alert(ctx, "این سرور فعال نیست یا یافت نشد.");
-  if (s.datacenter === "cgi") return showCgiService(ctx, s, toast);
+  if (isRich(s.datacenter)) return showCgiService(ctx, s, toast);
   await show(ctx, serviceText(s), serviceKb(id, s), toast);
 }
 
@@ -159,8 +164,8 @@ export function registerServices(bot: Bot<BotContext>) {
       );
     }
 
-    // اگر کاربر سرور CGI دارد: همیشه لیست rich (جدول + دکمه‌های رنگی)
-    if (rows.some((r) => r.datacenter === "cgi")) return showCgiList(ctx, rows);
+    // اگر کاربر سرور CGI/UpCloud/X-Zone دارد: همیشه لیست rich (جدول + دکمه‌های رنگی)
+    if (rows.some((r) => isRich(r.datacenter))) return showCgiList(ctx, rows);
 
     // فقط یک سرور فعال: مستقیم مشخصات و دکمه‌های مدیریت
     if (rows.length === 1 && rows[0].status === "active") return showService(ctx, rows[0].id);

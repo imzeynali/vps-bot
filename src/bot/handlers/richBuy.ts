@@ -50,13 +50,15 @@ export interface FlowAdapter {
   prepare?: () => Promise<void>;
   /** فیلتر «میزان ترافیک» (گیگابایت؛ -1 = نامحدود؛ null = نامشخص ← فقط زیر «همه»). نبودن = بدون فیلتر ترافیک */
   trafficOf?: (p: FlowPlan) => number | null;
+  /** مقدار پیش‌فرض فیلتر ترافیک هنگام ورود (مثلاً 999999 = «نامحدود»)؛ نبودن = «همه» */
+  defaultTraf?: number;
   /** جدول اختصاصی سرورها (به‌جای ستون‌های پیش‌فرض): سرستون، خانه‌های هر پلن و متن دکمه‌ی خرید */
   table?: { head: string[]; cells(p: FlowPlan): string[]; buyLabel(p: FlowPlan): string };
   purchaseMeta(label: string): { bandwidth?: number; label: string; network?: string };
 }
 
 const MAX_COUNTRY_BTNS = 6;
-const TRAF_UNLIM = 999_999; // نامحدود در callback_data
+export const TRAF_UNLIM = 999_999; // نامحدود در callback_data
 /** ترافیک گیگابایت ← «۵۰۰GB» / «۲TB» / «نامحدود» */
 export const trafLabel = (gb: number) => (gb === TRAF_UNLIM || gb === -1 ? "نامحدود" : gb >= 512 && gb % 512 === 0 ? `${gb / 1024}TB` : `${gb}GB`);
 const PAGE = 15; // تعداد پلن در هر صفحه‌ی Rich (محدودیت اندازه/بلوک تلگرام)
@@ -157,7 +159,7 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
   });
 
   // ── ۳) انتخاب سرور: فیلتر هسته/رم + جدول + دکمه‌ی خرید هر پلن (صفحه‌بندی ۱۵تایی) ──
-  async function showPlans(ctx: BotContext, lk: string, cores: number, ram: number, page: number, traf = 0) {
+  async function showPlans(ctx: BotContext, lk: string, cores: number, ram: number, page: number, traf = A.defaultTraf ?? 0) {
     const loc = await A.location(lk);
     if (!loc) return alert(ctx, "لوکیشن نامعتبر");
     const all = await A.plans(loc).catch(() => null);
@@ -211,11 +213,11 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
     }
     const foot = await A.footer?.();
     if (foot) blocks.push({ t: "p", html: foot });
-    blocks.push({ t: "btns", btns: [btn("🔄 ریست فیلترها", link(0, 0, 0)), ...(A.direct ? [] : [btn("🌍 تغییر لوکیشن / کشور", `${P}:cl`)])] });
+    blocks.push({ t: "btns", btns: [btn("🔄 ریست فیلترها", link(0, 0, A.defaultTraf ?? 0)), ...(A.direct ? [] : [btn("🌍 تغییر لوکیشن / کشور", `${P}:cl`)])] });
     await showRich(ctx, blocks, { kb: backDc() });
   }
   bot.callbackQuery(`${P}:x`, (ctx) => alert(ctx, "با فیلتر انتخاب‌شده سروری با این مقدار وجود ندارد."));
-  bot.callbackQuery(re("p:([\\w-]+):(\\d+):(\\d+)(?::(\\d+))?(?::(\\d+))?"), (ctx) => showPlans(ctx, ctx.match[1]!, Number(ctx.match[2]), Number(ctx.match[3]), Number(ctx.match[4] ?? 0), Number(ctx.match[5] ?? 0)));
+  bot.callbackQuery(re("p:([\\w-]+):(\\d+):(\\d+)(?::(\\d+))?(?::(\\d+))?"), (ctx) => showPlans(ctx, ctx.match[1]!, Number(ctx.match[2]), Number(ctx.match[3]), Number(ctx.match[4] ?? 0), ctx.match[5] === undefined ? undefined : Number(ctx.match[5])));
 
   // ── ۴) انتخاب توزیع سیستم‌عامل ──
   bot.callbackQuery(re("o:([\\w-]+):(\\d+)"), async (ctx) => {

@@ -145,7 +145,9 @@ async function main() {
     assert.ok(plain().includes("17 سرور فعال")); // p18 در دالاس نیست
     await cb(`xz:p:${await locKey("romania")}:0:0`);
     assert.ok(plain().includes("18 سرور فعال") && plain().includes("صفحه 1 از 2 (18 سرور)"));
-    assert.ok(html().includes("<th>پلن</th>") && rb().some((x) => x.text.startsWith("🛒 خرید VPS-1 ")));
+    assert.ok(html().includes("<th>قیمت ماهانه</th><th>رم</th><th>هسته</th><th>هارد</th><th>ترافیک</th>") && !html().includes("<th>پلن</th>")); // جدول مثل CGI
+    assert.ok(html().includes("<td>نامحدود</td>") && rb().some((x) => x.text.startsWith("🛒 خرید VPS-1 ")));
+    assert.ok(plain().includes("ترافیک ماهانه") && rb().some((x) => x.text === "نامحدود 🔘" && x.style === "success")); // فیلتر ترافیک از ابتدا روی «نامحدود»
     await cb(`xz:p:${await locKey("germany")}:0:0`);
     assert.ok(plain().includes("16 سرور فعال")); // p03 و p18 در آلمان نیستند
     const p3 = (await plan("p03")).id;
@@ -192,6 +194,18 @@ async function main() {
     assert.equal(orders[0].body.externalOrderId, `bot-svc-${row.id}`);
     assert.deepEqual([orders[0].body.productId, orders[0].body.configuration.location, orders[0].body.billingCycle, orders[0].body.configuration.osImageId], ["p01", "romania", "hourly", "i1"]);
     assert.deepEqual(passwords, [row.login_pass]);
+  });
+
+  t("مدیریت سرور: لیست و صفحه‌ی rich مثل CGI؛ بدون مصرف ترافیک و خرید ترافیک", async () => {
+    const s = (await queryOne<any>("SELECT id FROM services WHERE dc_meta->>'label'=$1", ["my-xzone-1"]))!;
+    const keys = () => ((lastRich()?.payload.reply_markup?.inline_keyboard ?? []).flat() as any[]).map((b) => b.callback_data as string); // دکمه‌ها زیر پیام‌اند (native)
+    await cb("services");
+    assert.ok(html().includes("<h3>🖥 سرورهای من</h3>") && keys().includes(`svc:${s.id}`));
+    await cb(`svc:${s.id}`);
+    assert.ok(html().includes("<h3>🖥 مدیریت سرور — my-xzone-1</h3>") && html().includes("<tr><th>🏢 دیتاسنتر</th><td>X-ZoneServers</td></tr>"));
+    assert.ok(!plain().includes("مصرف ترافیک") && !keys().some((d) => d.startsWith("ctr:")));
+    assert.equal(keys().includes(`rb:${s.id}`), true);
+    for (const d of [`pw:${s.id}:off`, `pw:${s.id}:reboot`, `del:${s.id}`]) assert.ok(keys().includes(d), d);
   });
 
   let failed = 0;

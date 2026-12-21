@@ -174,23 +174,25 @@ async function main() {
     assert.ok(plain().includes("🇬🇧 London #1"));
   });
 
-  t("سرورها: بدون ستون «پلن»، دکمه‌ی خرید با مشخصات، فیلتر «همه»، ۱۵ پلن در صفحه + صفحه‌ی بعد/قبل، فیلتر هسته/رم", async () => {
+  t("سرورها: جدول مثل CGI با ترافیک «نامحدود»، فیلتر ترافیک روی «نامحدود»، دکمه‌ی خرید با مشخصات، صفحه‌بندی، فیلتر هسته/رم", async () => {
     await cb("uc:p:up_nl-ams1:0:0");
-    assert.ok(html().includes("<tr><th>هارد</th><th>رم</th><th>هسته</th><th>قیمت ماهانه</th></tr>"));
+    assert.ok(html().includes("<tr><th>قیمت ماهانه</th><th>رم</th><th>هسته</th><th>هارد</th><th>ترافیک</th></tr>"));
+    assert.ok(html().includes("<td>نامحدود</td>"));
+    assert.ok(plain().includes("ترافیک ماهانه") && rb().some((b) => b.text === "نامحدود 🔘" && b.style === "success"));
     assert.equal((html().match(/🛒 خرید /g) ?? []).length, 15);
     assert.ok(plain().includes("صفحه 1 از 2 (20 سرور)"));
     assert.ok(!html().includes("<th>پلن</th>"));
-    assert.deepEqual([rbBy("همه 🔘")?.style, rbBy("همه 🔘")?.data], ["primary", "uc:p:up_nl-ams1:0:0"]);
+    assert.deepEqual([rbBy("همه 🔘")?.style, rbBy("همه 🔘")?.data], ["primary", "uc:p:up_nl-ams1:0:0:0:999999"]);
     const buyId = (await planRow("1xCPU-1GB")).id;
     const buy = rb().find((b) => b.data === `uc:o:up_nl-ams1:${buyId}`)!;
     assert.ok(buy.text.startsWith("🛒 خرید پلن 1C - 1GB "));
     assert.equal(buy.style, "success");
     assert.equal(buy.data, `uc:o:up_nl-ams1:${(await planRow("1xCPU-1GB")).id}`);
     assert.ok(buy.text.includes(`(${(4321 * 720).toLocaleString("en-US")} ت)`));
-    assert.deepEqual(rb().filter((b) => /^(◀️|بعدی)/.test(b.text) || b.text.startsWith("بعدی")).map((b) => b.data), ["uc:p:up_nl-ams1:0:0:1"]);
+    assert.deepEqual(rb().filter((b) => /^(◀️|بعدی)/.test(b.text) || b.text.startsWith("بعدی")).map((b) => b.data), ["uc:p:up_nl-ams1:0:0:1:999999"]);
     await cb("uc:p:up_nl-ams1:0:0:1");
     assert.equal((html().match(/🛒 خرید /g) ?? []).length, 5);
-    assert.ok(plain().includes("صفحه 2 از 2") && rb().some((b) => b.text === "◀️ قبلی" && b.data === "uc:p:up_nl-ams1:0:0:0"));
+    assert.ok(plain().includes("صفحه 2 از 2") && rb().some((b) => b.text === "◀️ قبلی" && b.data === "uc:p:up_nl-ams1:0:0:0:999999"));
     assert.equal((html().match(/<th>قیمت ماهانه<\/th>/g) ?? []).length, 1); // سرستون برای اولین پلن هر صفحه
     await cb("uc:p:up_nl-ams1:0:1"); // رم ۱GB ← سه پلن (DEV/STARTER/1xCPU)
     assert.equal((html().match(/🛒 خرید /g) ?? []).length, 3);
@@ -293,7 +295,7 @@ async function main() {
     assert.equal(await planCount(), 20); // ردیف‌ها حذف نشد (سرویس‌های موجود)
     await cb("uc:p:up_nl-ams1:0:0");
     assert.ok(plain().includes("2 سرور فعال") && (html().match(/🛒 خرید /g) ?? []).length === 2 && !html().includes("صفحه "));
-    assert.deepEqual(rb().filter((b) => b.text.startsWith("🛒")).map((b) => b.text.split(" ")[2]), ["STARTER-1xCPU-1GB", "STARTER-1xCPU-2GB"]);
+    assert.deepEqual(rb().filter((b) => b.text.startsWith("🛒")).map((b) => b.text.split(" (")[0]), ["🛒 خرید پلن 1C - 1GB", "🛒 خرید پلن 1C - 2GB"]);
     // سرویس‌های قبلی روی پلن غیر STARTER دست‌نخورده‌اند
     assert.ok((await query<any>("SELECT count(*)::int AS n FROM services"))[0].n >= 2);
     // فیلتر با حروف کوچک هم کار می‌کند؛ regex نامعتبر و فیلتر بدون نتیجه خطای واضح می‌دهند
@@ -302,6 +304,18 @@ async function main() {
     await assert.rejects(() => seedCatalog({ prices: {}, planFilter: "^NOPE-" }), /هیچ پلنی با فیلتر/);
     await seedCatalog({ prices: {}, planFilter: "" }); // خالی = همه
     assert.equal((await query<any>("SELECT count(*)::int AS n FROM plans WHERE datacenter='upcloud' AND active"))[0].n, 20);
+  });
+
+  t("مدیریت سرور: لیست و صفحه‌ی rich مثل CGI؛ بدون مصرف ترافیک و خرید ترافیک", async () => {
+    const s = (await queryOne<any>("SELECT id FROM services WHERE dc_meta->>'label'=$1", ["my-upcloud-1"]))!;
+    const keys = () => ((lastRich()?.payload.reply_markup?.inline_keyboard ?? []).flat() as any[]).map((b) => b.callback_data as string); // دکمه‌ها زیر پیام‌اند (native)
+    await cb("services");
+    assert.ok(html().includes("<h3>🖥 سرورهای من</h3>") && keys().includes(`svc:${s.id}`));
+    await cb(`svc:${s.id}`);
+    assert.ok(html().includes("<h3>🖥 مدیریت سرور — my-upcloud-1</h3>") && html().includes("<tr><th>🏢 دیتاسنتر</th><td>UpCloud</td></tr>"));
+    assert.ok(!plain().includes("مصرف ترافیک") && !keys().some((d) => d.startsWith("ctr:")));
+    assert.equal(keys().includes(`rb:${s.id}`), false);
+    for (const d of [`pw:${s.id}:off`, `pw:${s.id}:reboot`, `del:${s.id}`]) assert.ok(keys().includes(d), d);
   });
 
   let failed = 0;
