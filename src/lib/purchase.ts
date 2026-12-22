@@ -1,6 +1,7 @@
 import { getDatacenter, isEnabled } from "@/datacenters";
 import { getSettings } from "./settings";
 import { withTx } from "./db";
+import { tagLedger } from "./ledger";
 import { genPassword } from "./provider";
 import type { Plan } from "./types";
 
@@ -78,7 +79,6 @@ export async function purchaseService(i: {
       };
     }
 
-    await c.query("UPDATE users SET balance = balance - $1 WHERE id=$2", [charge, i.userId]);
     const sid = (
       await c.query<{ id: number }>(
         `INSERT INTO services (user_id, plan_id, hourly_price, location, os, location_key, os_key,
@@ -91,6 +91,8 @@ export async function purchaseService(i: {
         ],
       )
     ).rows[0].id;
+    await tagLedger(c, "purchase", sid);
+    await c.query("UPDATE users SET balance = balance - $1 WHERE id=$2", [charge, i.userId]);
     return { sid, charged: charge };
   });
 }

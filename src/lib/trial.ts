@@ -4,6 +4,7 @@ import { config } from "./config";
 import { queryOne, withTx } from "./db";
 import { deleteServer } from "./provider";
 import { report } from "./adminGroup";
+import { tagLedger } from "./ledger";
 
 const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const n = (x: number) => x.toLocaleString("en-US");
@@ -91,6 +92,7 @@ export async function cancelTrial(api: Api, serviceId: number): Promise<{ ok: bo
       )
     ).rows[0];
     if (!x) return null;
+    await tagLedger(c, "refund", serviceId);
     await c.query("UPDATE users SET balance = balance + $1 WHERE id=$2", [x.initial_charge, x.user_id]);
     return x;
   });

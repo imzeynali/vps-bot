@@ -1,5 +1,6 @@
 import { query, withTx } from "@/core";
 import { getSettings } from "@/core/settings";
+import { tagLedger } from "./ledger";
 
 /** تأیید/رد پرداخت (تراکنش دیتابیس) — مشترک بین ربات و پنل وب؛ ایدمپوتنت: دومین تأیید null برمی‌گرداند */
 export interface ApprovedPayment { p: { id: number; user_id: number; amount: number }; ref: number | null; bonus: number }
@@ -13,11 +14,13 @@ export async function approvePaymentTx(pid: number): Promise<ApprovedPayment | n
       )
     ).rows[0];
     if (!p) return null;
+    await tagLedger(c, "deposit", p.id);
     await c.query("UPDATE users SET balance = balance + $1 WHERE id=$2", [p.amount, p.user_id]);
     const ref = (await c.query<{ referrer_id: number | null }>("SELECT referrer_id FROM users WHERE id=$1", [p.user_id])).rows[0]?.referrer_id ?? null;
     let bonus = 0;
     if (ref) {
       bonus = Math.floor((p.amount * (await getSettings()).refPercent) / 100);
+      await tagLedger(c, "referral", p.id);
       await c.query("UPDATE users SET balance = balance + $1 WHERE id=$2", [bonus, ref]);
       await c.query("INSERT INTO referral_earnings (referrer_id, referred_id, amount) VALUES ($1,$2,$3)", [ref, p.user_id, bonus]);
     }

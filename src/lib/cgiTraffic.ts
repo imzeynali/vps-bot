@@ -2,6 +2,7 @@ import type { Api } from "grammy";
 import { config, query, queryOne, withTx } from "@/core";
 import { readCounters } from "@/datacenters/cgi/traffic";
 import { DEFAULT_TRAFFIC_PRICE_TB, TRAFFIC_GB_BY_SPEC, specKey } from "@/datacenters/cgi/tiers";
+import { tagLedger } from "./ledger";
 
 /**
  * ماژول محاسبه‌ی ترافیک مصرفی سرویس‌های CGI.
@@ -110,6 +111,7 @@ export async function buyTraffic(userId: number, serviceId: number, half: number
     if (!s) return { ok: false, error: "این سرور فعال نیست یا یافت نشد." };
     const bal = (await c.query<{ balance: number }>("SELECT balance FROM users WHERE id=$1 FOR UPDATE", [userId])).rows[0]?.balance ?? 0;
     if (bal < amount) return { ok: false, error: `موجودی کیف پول کافی نیست. نیاز: ${amount.toLocaleString("en-US")} تومان — موجودی: ${Number(bal).toLocaleString("en-US")} تومان`, lowBalance: true };
+    await tagLedger(c, "traffic", serviceId);
     await c.query("UPDATE users SET balance = balance - $1 WHERE id=$2", [amount, userId]);
     await c.query("UPDATE traffic_usage SET extra_gb = extra_gb + $2, notified_80=FALSE, notified_100=FALSE WHERE service_id=$1", [serviceId, packGb(half)]);
     await c.query("INSERT INTO traffic_purchases (service_id, user_id, gb, amount) VALUES ($1,$2,$3,$4)", [serviceId, userId, packGb(half), amount]);

@@ -6,6 +6,7 @@ import { recoverStuck } from "./provisioning";
 import { codes, esc, payerInfo, report, reportError, stamp } from "./adminGroup";
 import { maybeSendServerReport } from "./serverReport";
 import { pollAllTraffic } from "./cgiTraffic";
+import { tagLedger } from "./ledger";
 
 const n = (x: number) => x.toLocaleString("en-US");
 const TZ = "Asia/Tehran";
@@ -36,6 +37,7 @@ async function billService(id: number): Promise<BillResult> {
       .rows[0].balance;
 
     if (bal >= s.hourly_price) {
+      await tagLedger(c, "hourly", s.id);
       await c.query("UPDATE users SET balance = balance - $1 WHERE id=$2", [s.hourly_price, s.user_id]);
       await c.query("UPDATE services SET last_billed_at = last_billed_at + interval '1 hour' WHERE id=$1", [s.id]);
       return {
@@ -77,6 +79,7 @@ async function billMonthly(id: number): Promise<BillResult> {
       .rows[0].balance;
 
     if (bal >= amount) {
+      await tagLedger(c, "monthly", s.id);
       await c.query("UPDATE users SET balance = balance - $1 WHERE id=$2", [amount, s.user_id]);
       const r = (
         await c.query<{ period_end: Date }>(

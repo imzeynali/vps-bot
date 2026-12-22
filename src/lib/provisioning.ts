@@ -6,6 +6,7 @@ import type { ProvisionResult } from "./provider";
 import { datacenterOfError } from "@/core/errors";
 import { getDatacenter } from "@/datacenters";
 import { getSettings } from "./settings";
+import { tagLedger } from "./ledger";
 import { codes, payerInfo, report, reportError, stamp } from "./adminGroup";
 
 const esc = (s: unknown) =>
@@ -118,6 +119,7 @@ async function refund(api: Api, serviceId: number, reason: string, hint?: string
       )
     ).rows[0];
     if (!s) return null;
+    await tagLedger(c, "refund", serviceId);
     await c.query("UPDATE users SET balance = balance + $1 WHERE id=$2", [s.amount, s.user_id]);
     return s;
   });

@@ -214,3 +214,46 @@ CREATE TABLE IF NOT EXISTS traffic_purchases (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_traffic_purchases_service ON traffic_purchases(service_id);
+
+-- ── دفتر تراکنش‌های کیف پول: هر تغییر users.balance (واریز، کسر ساعتی/ماهانه، خرید، ترافیک، بازگشت وجه، تنظیم مدیریت) ──
+-- نوع/مرجع را کد با set_config('app.l_kind'/'app.l_ref') می‌گذارد (src/lib/ledger.ts)؛ بدون برچسب = adjust
+CREATE TABLE IF NOT EXISTS balance_ledger (
+    id            BIGSERIAL PRIMARY KEY,
+    user_id       BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    amount        BIGINT NOT NULL,                  -- مثبت = افزایش موجودی، منفی = کسر
+    balance_after BIGINT,                           -- خالی برای سوابق منتقل‌شده از قبل از این نسخه
+    kind          TEXT NOT NULL,                    -- deposit / referral / purchase / hourly / monthly / traffic / refund / adjust
+    ref_id        INT,                              -- شماره‌ی سرویس (یا پرداخت برای deposit و referral)
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_user_time ON balance_ledger(user_id, created_at DESC, id DESC);
+
+CREATE OR REPLACE FUNCTION trg_balance_ledger() RETURNS trigger AS $fn$
+BEGIN
+  IF NEW.balance IS DISTINCT FROM OLD.balance THEN
+    INSERT INTO balance_ledger (user_id, amount, balance_after, kind, ref_id)
+    VALUES (NEW.id, NEW.balance - OLD.balance, NEW.balance,
+            COALESCE(NULLIF(current_setting('app.l_kind', true), ''), 'adjust'),
+            NULLIF(current_setting('app.l_ref', true), '')::int);
+  END IF;
+  RETURN NEW;
+END
+$fn$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS users_balance_ledger ON users;
+CREATE TRIGGER users_balance_ledger AFTER UPDATE OF balance ON users FOR EACH ROW EXECUTE FUNCTION trg_balance_ledger();
+
+-- انتقال یک‌باره‌ی سوابق موجود (فقط وقتی دفتر خالی است): واریزهای تأییدشده، پاداش دعوت، تنظیم مدیریت، خرید ترافیک، هزینه‌ی اولیه‌ی خرید سرور و بازگشت وجه ساخت ناموفق.
+-- (کسرهای ساعتی/تمدید ماهانه و لغو دوره‌ی تستِ قبل از این نسخه جایی دقیق ثبت نشده بود و در تاریخچه نمی‌آید)
+DO $mig$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM balance_ledger) THEN
+    INSERT INTO balance_ledger (user_id, amount, kind, ref_id, created_at)
+    SELECT user_id, amount, 'deposit', id, COALESCE(approved_at, created_at) FROM payments WHERE status = 'approved'
+    UNION ALL SELECT referrer_id, amount, 'referral', NULL, created_at FROM referral_earnings WHERE amount <> 0
+    UNION ALL SELECT user_id, amount, 'adjust', NULL, created_at FROM balance_adjustments
+    UNION ALL SELECT user_id, -amount, 'traffic', service_id, created_at FROM traffic_purchases
+    UNION ALL SELECT user_id, -initial_charge, 'purchase', id, created_at FROM services WHERE initial_charge > 0
+    UNION ALL SELECT user_id, initial_charge, 'refund', id, COALESCE(deleted_at, created_at) FROM services WHERE status = 'failed' AND initial_charge > 0;
+  END IF;
+END
+$mig$;

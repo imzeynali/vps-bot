@@ -13,6 +13,7 @@ import { registerBuyXzone } from "./handlers/buyXzone";
 import { registerBuyIran } from "./handlers/buyIran";
 import { registerServices } from "./handlers/services";
 import { registerWallet } from "./handlers/wallet";
+import { registerInvoices } from "./handlers/invoices";
 import { registerAdmin } from "./handlers/admin";
 import { registerAdminVirt } from "./handlers/adminVirt";
 import { registerAdminCatalog } from "./handlers/adminCatalog";
@@ -67,6 +68,7 @@ function createBot(): Bot<BotContext> {
   registerBuy(bot);
   registerCgiTraffic(bot);
   registerServices(bot);
+  registerInvoices(bot); // «کیف پول من» و صورت‌حساب‌ها
   registerWallet(bot); // شامل message:text و message:photo؛ آخر ثبت شود
 
   bot.catch((err) => {
