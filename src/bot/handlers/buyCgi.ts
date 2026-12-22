@@ -2,6 +2,7 @@ import type { Bot } from "grammy";
 import type { BotContext } from "../context";
 import { config, query, queryOne } from "@/core";
 import { cgiCatalog } from "@/datacenters/cgi";
+import { stockChecker } from "@/datacenters/cgi/stock";
 import { COUNTRY_ORDER, FAMILIES, OTHER_FAMILY, ccOfKey, familyOfImage, metaOf, prettyImage } from "@/datacenters/cgi/geo";
 import { fmt } from "../helpers";
 import { trafficPricePerTb } from "@/lib/cgiTraffic";
@@ -52,7 +53,10 @@ const adapter: FlowAdapter = {
   purchaseMeta: (label) => ({ bandwidth: mbps(), label }), // شبکه: هر رنج دارای آی‌پی آزاد (خودکار)؛ قیمت از ردیف پهنای باند
 
   async locations() {
-    return (await query<{ key: string; title: string; dc_ref: string }>("SELECT key, title, dc_ref FROM locations WHERE datacenter='cgi' AND active AND dc_ref IS NOT NULL ORDER BY key")).map(toLoc);
+    const locs = await query<{ key: string; title: string; dc_ref: string }>("SELECT key, title, dc_ref FROM locations WHERE datacenter='cgi' AND active AND dc_ref IS NOT NULL ORDER BY key");
+    // لوکیشنی که هیچ پلن موجودی ندارد نشان داده نمی‌شود (کشورِ بدون لوکیشن هم خودبه‌خود حذف می‌شود)
+    const [plans, inStock] = await Promise.all([query<Row>(PLAN_SQL, [mbps()]), stockChecker()]);
+    return locs.filter((l) => plans.length === 0 || plans.some((p) => inStock(l.dc_ref, p.dc_ref!))).map(toLoc);
   },
   async location(key) {
     const r = await queryOne<{ key: string; title: string; dc_ref: string }>("SELECT key, title, dc_ref FROM locations WHERE key=$1 AND datacenter='cgi' AND active AND dc_ref IS NOT NULL", [key]);
@@ -60,7 +64,8 @@ const adapter: FlowAdapter = {
   },
   async plans(loc) {
     const plans = await query<Row>(`${PLAN_SQL} ORDER BY p.ram_mb, p.cpu, p.id`, [mbps()]);
-    const ok = await Promise.all(plans.map((p) => cgiCatalog.hasFlavor(loc.dc_ref, p.dc_ref!)));
+    const inStock = await stockChecker();
+    const ok = await Promise.all(plans.map(async (p) => inStock(loc.dc_ref, p.dc_ref!) && (await cgiCatalog.hasFlavor(loc.dc_ref, p.dc_ref!))));
     // ترافیک: plans.dc_data.traffic_gb (seed) ← جدول مشخصات (tiers.ts) تا قبل از اجرای seed
     return plans.filter((_, i) => ok[i]).map((p) => {
       const dcData = (p as unknown as { dc_data?: { traffic_gb?: number } | null }).dc_data ?? {};
@@ -70,7 +75,7 @@ const adapter: FlowAdapter = {
   },
   async plan(id, loc) {
     const p = await queryOne<Row>(`${PLAN_SQL} AND p.id=$2`, [mbps(), id]);
-    return p && (await cgiCatalog.hasFlavor(loc.dc_ref, p.dc_ref!)) ? toPlan(p) : null;
+    return p && (await stockChecker())(loc.dc_ref, p.dc_ref!) && (await cgiCatalog.hasFlavor(loc.dc_ref, p.dc_ref!)) ? toPlan(p) : null;
   },
   async oses(loc): Promise<FlowOs[]> {
     const rows = await query<{ key: string; name: string; dc_ref: string }>("SELECT key, name, dc_ref FROM os_templates WHERE datacenter='cgi' AND active AND dc_ref IS NOT NULL ORDER BY key");

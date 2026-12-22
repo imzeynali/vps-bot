@@ -1,6 +1,7 @@
 import { config, genPassword, logger, query, queryOne } from "@/core";
 import type { DatacenterProvider, PowerAction, ProvisionResult } from "../types";
 import { CgiError, isConfigured, sleep } from "./http";
+import { clearNoStock, markNoStock } from "./stock";
 import * as OS from "./openstack";
 
 /**
@@ -121,9 +122,16 @@ async function provision(serviceId: number): Promise<ProvisionResult> {
 
   try {
     const ip = await waitActive(region, server.id, port ? OS.ipv4OfPort(port) : null);
+    await clearNoStock(region, s.flavor).catch(() => {});
     return { vpsId: null, externalId: server.id, ip, meta: await metaOf(region, port) };
   } catch (e) {
-    if (e instanceof CgiError && e.kind === "build") await cleanup(region, server.id, port?.id ?? null);
+    if (e instanceof CgiError && e.kind === "build") {
+      await cleanup(region, server.id, port?.id ?? null);
+      if (/no valid host/i.test(e.message)) {
+        await markNoStock(region, s.flavor).catch((x) => console.error("[cgi] ثبت ناموجودی ناموفق بود", x));
+        throw new CgiError(e.message, "build", 0, undefined, "این پلن در این لوکیشن فعلاً موجود نیست؛ لطفاً لوکیشن یا پلن دیگری انتخاب کنید.");
+      }
+    }
     throw e;
   }
 }

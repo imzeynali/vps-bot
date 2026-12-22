@@ -104,7 +104,7 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
   // ── ۱) انتخاب کشور ──
   async function showCountries(ctx: BotContext, more = false) {
     const locs = await A.locations();
-    if (locs.length === 0) return alert(ctx, `هنوز لوکیشنی برای ${A.title} فعال نشده است.`);
+    if (locs.length === 0) return alert(ctx, `فعلاً لوکیشنی با موجودی برای ${A.title} نداریم؛ کمی بعد دوباره سر بزنید.`);
     const groups = new Map<string, FlowLoc[]>();
     for (const l of locs) groups.set(l.cc, [...(groups.get(l.cc) ?? []), l]);
     const order = (cc: string) => (A.countryOrder.includes(cc) ? A.countryOrder.indexOf(cc) : 99);
