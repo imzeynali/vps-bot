@@ -156,12 +156,50 @@ export const networksWithV4 = (region: string) =>
     return nets.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
   });
 
+/** فقط این نام خودکار ساخته می‌شود؛ گروه با نام دلخواه ادمین را بی‌اجازه باز نمی‌کنیم */
+const AUTO_SG = "allow_all";
+
+/** گروه «همه‌ی ورودی‌ها باز» (IPv4 و IPv6)؛ خروجی باز را Neutron خودش هنگام ساخت گروه اضافه می‌کند */
+async function createOpenGroup(region: string): Promise<string> {
+  const r = await call<{ security_group: { id: string } }>("network", "POST", "/v2.0/security-groups", {
+    region,
+    body: { security_group: { name: AUTO_SG, description: "Created by VPS bot: all traffic allowed" } },
+  });
+  const id = r.json.security_group.id;
+  try {
+    for (const ethertype of ["IPv4", "IPv6"]) {
+      await call("network", "POST", "/v2.0/security-group-rules", {
+        region,
+        body: { security_group_rule: { security_group_id: id, direction: "ingress", ethertype } },
+      });
+    }
+  } catch (e) {
+    // گروه ناقص نماند؛ وگرنه دفعه‌ی بعد «پیدا» می‌شود و سرورها از بیرون در دسترس نیستند
+    await call("network", "DELETE", `/v2.0/security-groups/${id}`, { region }).catch(() => {});
+    throw e;
+  }
+  console.log(`[cgi] گروه امنیتی ${AUTO_SG} در ریجن ${region} ساخته شد`);
+  return id;
+}
+
+/** ساخت‌های هم‌زمان در یک ریجن نباید دو گروه بسازند */
+const sgPending = new Map<string, Promise<string>>();
+
 export const securityGroupId = (region: string, name: string) =>
-  cached(`sg:${region}:${name}`, 600_000, async () => {
-    const r = await call<{ security_groups: Array<{ id: string }> }>("network", "GET", "/v2.0/security-groups", { region, query: { name } });
-    const id = r.json.security_groups?.[0]?.id;
-    if (!id) throw new CgiError(`گروه امنیتی «${name}» در ریجن ${region} پیدا نشد (CGI_SECURITY_GROUP)`, "config");
-    return id;
+  cached(`sg:${region}:${name}`, 600_000, () => {
+    const key = `${region}:${name}`;
+    let p = sgPending.get(key);
+    if (!p) {
+      p = (async () => {
+        const r = await call<{ security_groups: Array<{ id: string }> }>("network", "GET", "/v2.0/security-groups", { region, query: { name } });
+        const id = r.json.security_groups?.[0]?.id;
+        if (id) return id;
+        if (name === AUTO_SG) return createOpenGroup(region);
+        throw new CgiError(`گروه امنیتی «${name}» در ریجن ${region} پیدا نشد (CGI_SECURITY_GROUP)`, "config");
+      })().finally(() => sgPending.delete(key));
+      sgPending.set(key, p);
+    }
+    return p;
   });
 
 export interface Port {
