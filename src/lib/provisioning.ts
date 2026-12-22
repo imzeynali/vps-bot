@@ -139,8 +139,13 @@ async function refund(api: Api, serviceId: number, reason: string, hint?: string
   );
 }
 
+/** ساخت‌هایی که همین الان در جریان‌اند؛ recoverStuck نباید به آن‌ها دست بزند (ساخت بعضی دیتاسنترها بیش از ۱۰ دقیقه طول می‌کشد) */
+const g = globalThis as unknown as { __provisioning?: Set<number> };
+const building = (g.__provisioning ??= new Set<number>());
+
 /** اجرای ساخت در پس‌زمینه (بعد از کسر هزینه و ثبت سرویس) */
 export async function startProvisioning(api: Api, serviceId: number): Promise<void> {
+  building.add(serviceId);
   try {
     const r = await provisionServer(serviceId);
     const ok = await activate(api, serviceId, r);
@@ -162,6 +167,8 @@ export async function startProvisioning(api: Api, serviceId: number): Promise<vo
       // نتیجه نامشخص (timeout/قطع اتصال): ممکن است VPS ساخته شده باشد؛ recoverStuck بررسی می‌کند
       await query("UPDATE services SET provision_error=$2 WHERE id=$1", [serviceId, msg.slice(0, 500)]);
     }
+  } finally {
+    building.delete(serviceId);
   }
 }
 
@@ -172,6 +179,7 @@ export async function recoverStuck(api: Api): Promise<void> {
   );
   for (const { id, datacenter } of stuck) {
     // هر دیتاسنتر مستقل بازیابی می‌شود؛ دیتاسنترِ غیرقابل‌دسترس فقط خودش را عقب می‌اندازد
+    if (building.has(id)) continue;
     const dc = getDatacenter(datacenter);
     if (!dc || !dc.implemented || !dc.isConfigured()) continue;
     try {

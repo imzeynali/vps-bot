@@ -272,7 +272,12 @@ export const xzoneDatacenter: DatacenterProvider = {
     if (!found) return null;
     const v = await getVps(found.id);
     if (v && v.status === "active" && v.ip) return { vpsId: null, externalId: found.id, ip: v.ip, meta: { region: (await rowOf(serviceId)).location } };
-    if (v && (v.status === "provisioning_failed" || v.status === "terminated")) await cancel(found.id, 30_000).catch((e) => log.error("findExisting cleanup", e));
+    if (v && (v.status === "provisioning_failed" || v.status === "terminated")) {
+      await cancel(found.id, 30_000).catch((e) => log.error("findExisting cleanup", e));
+      return null;
+    }
+    // هنوز در حال نصب یعنی «پیدا نشد» نیست؛ خطا بده تا وجه برنگردد و دور بعد دوباره بررسی شود
+    if (v) throw new Error(`سفارش X-Zone هنوز آماده نیست (${v.status})`);
     return null;
   },
 };

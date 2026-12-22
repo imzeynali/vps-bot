@@ -71,7 +71,7 @@ export function registerWallet(bot: Bot<BotContext>) {
 
     const S = await getSettings();
     const txt = normalizeDigits(ctx.message.text);
-    if (!/^\d+$/.test(txt) || Number(txt) < S.minTopup) {
+    if (!/^\d{1,12}$/.test(txt) || Number(txt) < S.minTopup) {
       return void ctx.reply(`❌ یک عدد معتبر (حداقل ${fmt(S.minTopup)}) بفرستید.`);
     }
     const amount = Number(txt);
@@ -91,6 +91,10 @@ export function registerWallet(bot: Bot<BotContext>) {
 
     const amount = Number(st.data?.amount);
     if (!Number.isFinite(amount) || amount <= 0) return setState(id, null);
+
+    // ادعای اتمیک رسید: دو عکس هم‌زمان (آلبوم) نباید دو درخواست پرداخت بسازد
+    const claimed = await queryOne("UPDATE users SET state=NULL WHERE id=$1 AND state='topup_receipt' RETURNING id", [id]);
+    if (!claimed) return;
 
     const fileId = ctx.message.photo[ctx.message.photo.length - 1].file_id;
     const pay = await queryOne<{ id: number }>(

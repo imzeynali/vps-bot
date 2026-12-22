@@ -127,7 +127,20 @@ async function warnUpcoming(api: Api) {
   }
 }
 
-export async function runBilling(api: Api) {
+type BillingSummary = { due: number; charged: number; suspended: number };
+const g = globalThis as unknown as { __billingRun?: Promise<BillingSummary> };
+
+/** کرون هر دقیقه صدا می‌زند؛ اگر اجرای قبلی تمام نشده، همان را برمی‌گرداند (بدون اجرای هم‌پوشان) */
+export function runBilling(api: Api): Promise<BillingSummary> {
+  return (g.__billingRun ??= billingRun(api).finally(() => {
+    g.__billingRun = undefined;
+  }));
+}
+
+/** تعداد سرویس‌هایی که هم‌زمان پردازش می‌شوند */
+const BILLING_CONCURRENCY = 5;
+
+async function billingRun(api: Api): Promise<BillingSummary> {
   await recoverStuck(api).catch((e) => console.error("recoverStuck error", e));
   await warnUpcoming(api).catch((e) => console.error("warnUpcoming error", e));
   await maybeSendServerReport(api).catch((e) => console.error("server report error", e));
@@ -138,12 +151,14 @@ export async function runBilling(api: Api) {
      WHERE status='active' AND (
             (billing_mode='hourly'  AND last_billed_at <= now() - interval '1 hour')
          OR (billing_mode='monthly' AND period_end <= now() AND NOT (trial AND trial_issue)))
-     ORDER BY id LIMIT 500`,
+     -- قدیمی‌ترین سررسید اول؛ با ORDER BY id سرویس‌های جدید زیر بار زیاد هیچ‌وقت نوبتشان نمی‌شد
+     ORDER BY CASE WHEN billing_mode='monthly' THEN period_end ELSE last_billed_at + interval '1 hour' END, id
+     LIMIT 2000`,
   );
   let charged = 0;
   let suspended = 0;
 
-  for (const { id, mode } of due) {
+  const handle = async ({ id, mode }: { id: number; mode: string }) => {
     try {
       const r = mode === "monthly" ? await billMonthly(id) : await billService(id);
       if (r.kind === "charged") {
@@ -188,6 +203,12 @@ export async function runBilling(api: Api) {
       console.error("billing error for service", id, e);
       void reportError(api, `🚨 <b>خطا در صورتحساب سرویس #${id}</b>\n🕒 ${stamp()}\n<code>${esc(e instanceof Error ? e.message : e).slice(0, 400)}</code>`);
     }
-  }
+  };
+  const queue = due[Symbol.iterator]();
+  await Promise.all(
+    Array.from({ length: BILLING_CONCURRENCY }, async () => {
+      for (const item of queue) await handle(item);
+    }),
+  );
   return { due: due.length, charged, suspended };
 }

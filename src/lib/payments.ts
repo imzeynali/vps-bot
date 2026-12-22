@@ -6,6 +6,8 @@ import { tagLedger } from "./ledger";
 export interface ApprovedPayment { p: { id: number; user_id: number; amount: number }; ref: number | null; bonus: number }
 
 export async function approvePaymentTx(pid: number): Promise<ApprovedPayment | null> {
+  // قبل از تراکنش خوانده می‌شود: داخل تراکنش، گرفتن اتصال دوم از استخر باعث قفل‌شدن (deadlock) می‌شود
+  const { refPercent } = await getSettings();
   return withTx(async (c) => {
     const p = (
       await c.query<{ id: number; user_id: number; amount: number }>(
@@ -19,7 +21,7 @@ export async function approvePaymentTx(pid: number): Promise<ApprovedPayment | n
     const ref = (await c.query<{ referrer_id: number | null }>("SELECT referrer_id FROM users WHERE id=$1", [p.user_id])).rows[0]?.referrer_id ?? null;
     let bonus = 0;
     if (ref) {
-      bonus = Math.floor((p.amount * (await getSettings()).refPercent) / 100);
+      bonus = Math.floor((p.amount * refPercent) / 100);
       await tagLedger(c, "referral", p.id);
       await c.query("UPDATE users SET balance = balance + $1 WHERE id=$2", [bonus, ref]);
       await c.query("INSERT INTO referral_earnings (referrer_id, referred_id, amount) VALUES ($1,$2,$3)", [ref, p.user_id, bonus]);

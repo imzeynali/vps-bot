@@ -1,7 +1,9 @@
 import { Bot } from "grammy";
 import type { BotContext } from "./context";
 import { config } from "@/lib/config";
-import { queryOne } from "@/lib/db";
+import { query, queryOne } from "@/lib/db";
+import { withStateCache } from "@/core/state";
+import { retryOnFlood, singleFlight } from "./load";
 import { esc, reportError, stamp } from "@/lib/adminGroup";
 import { registerStart } from "./handlers/start";
 import { registerBuy } from "./handlers/buy";
@@ -31,20 +33,30 @@ const g = globalThis as unknown as { __bot?: Bot<BotContext> };
 function createBot(): Bot<BotContext> {
   if (!config.botToken) throw new Error("BOT_TOKEN تنظیم نشده است");
   const bot = new Bot<BotContext>(config.botToken);
+  bot.api.config.use(retryOnFlood); // خطای 429 تلگرام (زیر بار/پیام همگانی) دوباره تلاش می‌شود
 
   // ثبت/به‌روزرسانی کاربر در هر آپدیت
   bot.use(async (ctx, next) => {
     if (ctx.from) {
-      const row = await queryOne<{ inserted: boolean }>(
-        `INSERT INTO users (id, username) VALUES ($1,$2)
-         ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username
-         RETURNING (xmax = 0) AS inserted`,
-        [ctx.from.id, ctx.from.username ?? null],
-      );
-      ctx.isNewUser = row?.inserted ?? false;
+      // اول فقط خواندن: نوشتن در هر آپدیت کند است و پشت قفل ردیف کاربر (صورتحساب) معطل می‌ماند
+      const username = ctx.from.username ?? null;
+      const known = await queryOne<{ username: string | null }>("SELECT username FROM users WHERE id=$1", [ctx.from.id]);
+      ctx.isNewUser = false;
+      if (!known) {
+        const row = await queryOne<{ inserted: boolean }>(
+          `INSERT INTO users (id, username) VALUES ($1,$2)
+           ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username
+           RETURNING (xmax = 0) AS inserted`,
+          [ctx.from.id, username],
+        );
+        ctx.isNewUser = row?.inserted ?? false;
+      } else if (known.username !== username) {
+        await query("UPDATE users SET username=$2 WHERE id=$1", [ctx.from.id, username]);
+      }
     }
-    await next();
+    await withStateCache(next);
   });
+  bot.use(singleFlight); // دوبار کلیک روی خرید/حذف/ریبیلد دو بار اجرا نشود
 
   registerAdminMiniApp(bot); // دکمه‌ی منوی مینی‌اپ برای ادمین‌ها
   installPremiumButtons(bot); // ایموجی پرمیوم روی همه‌ی دکمه‌های inline (مبدل API)

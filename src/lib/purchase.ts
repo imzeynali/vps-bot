@@ -1,6 +1,6 @@
 import { getDatacenter, isEnabled } from "@/datacenters";
 import { getSettings } from "./settings";
-import { withTx } from "./db";
+import { queryOne, withTx } from "./db";
 import { tagLedger } from "./ledger";
 import { genPassword } from "./provider";
 import type { Plan } from "./types";
@@ -29,6 +29,10 @@ export async function purchaseService(i: {
   /** داده‌ی کمکی دیتاسنتر (مثلاً شبکه‌ی انتخابی CGI) — در services.dc_meta ذخیره می‌شود */
   dcMeta?: { network?: string; bandwidth?: number; label?: string };
 }): Promise<PurchaseResult> {
+  // هر کوئریِ خارج از اتصال تراکنش باید قبل از آن اجرا شود (وگرنه استخر زیر بار قفل می‌شود)
+  const minBal = (await getSettings()).minBalanceToBuy;
+  const locDc = (await queryOne<{ datacenter: string }>("SELECT datacenter FROM locations WHERE key=$1", [i.locKey]))?.datacenter;
+  const enabled = locDc ? await isEnabled(locDc) : false;
   return withTx<PurchaseResult>(async (c) => {
     const p = (await c.query<Plan>("SELECT * FROM plans WHERE id=$1 AND active", [i.planId])).rows[0];
     const loc = (await c.query<{ key: string; title: string; datacenter: string; dc_ref: string | null }>("SELECT key, title, datacenter, dc_ref FROM locations WHERE key=$1 AND active", [i.locKey])).rows[0];
@@ -40,7 +44,7 @@ export async function purchaseService(i: {
     if (p.datacenter !== loc.datacenter || os.datacenter !== loc.datacenter) return { error: "❌ انتخاب نامعتبر (ناسازگاری دیتاسنتر)" };
     const dc = getDatacenter(loc.datacenter);
     if (!dc || !dc.implemented || !dc.isConfigured()) return { error: "❌ این دیتاسنتر هنوز فعال نشده است." };
-    if (!(await isEnabled(dc.id))) return { error: "❌ خرید در این دیتاسنتر موقتاً غیرفعال است." };
+    if (!enabled || dc.id !== locDc) return { error: "❌ خرید در این دیتاسنتر موقتاً غیرفعال است." };
     // دیتاسنترهای چندریجنی: لوکیشن باید به یک ریجن وصل باشد؛ شبکه‌ی انتخابی (اگر هست) فقط حروف/عدد/خط‌تیره
     if (dc.id !== "virtualizor" && !loc.dc_ref) return { error: "❌ این لوکیشن هنوز به دیتاسنتر وصل نشده است." };
     if (i.dcMeta?.network && !/^[\w-]{1,24}$/.test(i.dcMeta.network)) return { error: "❌ شبکه‌ی انتخابی نامعتبر است." };
@@ -72,7 +76,6 @@ export async function purchaseService(i: {
       if (!unitMonthly || unitMonthly <= 0) return { error: "❌ خرید ماهانه برای این پلن فعال نیست." };
       charge = dayCost(unitMonthly);
     }
-    const minBal = (await getSettings()).minBalanceToBuy;
     if (u.balance < Math.max(minBal, charge)) {
       return {
         error: `❌ موجودی شما کم است. حداقل موجودی برای ساخت سرویس ${n(Math.max(minBal, charge))} تومان است.`,

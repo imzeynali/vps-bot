@@ -6,8 +6,19 @@ types.setTypeParser(20, (v) => parseInt(v, 10));
 
 const g = globalThis as unknown as { __pgPool?: Pool };
 
-export const pool: Pool =
-  g.__pgPool ?? new Pool({ connectionString: process.env.DATABASE_URL, max: 10 });
+function createPool(): Pool {
+  const p = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    max: Number(process.env.PG_POOL_MAX) || 20,
+    // بدون این، درخواستی که اتصال آزاد پیدا نکند برای همیشه معطل می‌ماند
+    connectionTimeoutMillis: 10_000,
+  });
+  // قطع شدن یک اتصال بیکار (ریستارت دیتابیس) نباید کل پروسه را بیندازد
+  p.on("error", (e) => console.error("[db] idle client error:", e.message));
+  return p;
+}
+
+export const pool: Pool = g.__pgPool ?? createPool();
 g.__pgPool = pool;
 
 export async function query<T extends QueryResultRow = QueryResultRow>(
@@ -34,7 +45,7 @@ export async function withTx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
     await client.query("COMMIT");
     return out;
   } catch (e) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => {}); // خطای اصلی گم نشود
     throw e;
   } finally {
     client.release();

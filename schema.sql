@@ -257,3 +257,12 @@ BEGIN
   END IF;
 END
 $mig$;
+
+-- ── ایندکس‌های سرعت (کوئری‌های پرتکرار زیر بار کاربر زیاد) ──
+CREATE INDEX IF NOT EXISTS idx_services_due_hourly  ON services(last_billed_at) WHERE status='active' AND billing_mode='hourly';
+CREATE INDEX IF NOT EXISTS idx_services_due_monthly ON services(period_end)     WHERE status='active' AND billing_mode='monthly';
+CREATE INDEX IF NOT EXISTS idx_services_stuck       ON services(created_at)     WHERE status='provisioning';
+CREATE INDEX IF NOT EXISTS idx_services_label       ON services((dc_meta->>'label'));
+CREATE INDEX IF NOT EXISTS idx_users_referrer       ON users(referrer_id);
+CREATE INDEX IF NOT EXISTS idx_referral_referrer    ON referral_earnings(referrer_id);
+CREATE INDEX IF NOT EXISTS idx_payments_user        ON payments(user_id);
