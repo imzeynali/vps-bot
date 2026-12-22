@@ -5,14 +5,12 @@ import { clearNoStock, markNoStock, stockChecker } from "@/datacenters/cgi/stock
 
 async function main() {
   await markNoStock("us-east", "a");
-  let ok = await stockChecker();
-  assert.equal(ok("us-east", "a"), false);
-  assert.ok(ok("us-east", "b") && ok("eu-west", "a"));
-  await markNoStock("us-east", "b");
-  await markNoStock("us-east", "c");
-  assert.equal((await stockChecker())("us-east", "d"), false, "سه پلن ناموجود ← کل ریجن");
-  await clearNoStock("us-east", "c");
-  assert.ok((await stockChecker())("us-east", "d"));
+  const ok = await stockChecker();
+  assert.equal(ok("us-east", "b"), false, "اولین شکست ← کل ریجن");
+  assert.ok(ok("eu-west", "a"));
+  await clearNoStock("us-east", "a");
+  assert.ok((await stockChecker())("us-east", "b"));
+  await markNoStock("us-east", "a");
   await query("UPDATE settings SET value='1' WHERE key LIKE 'cgi_nostock:%'");
   assert.ok((await stockChecker())("us-east", "a"), "بعد از مهلت دوباره موجود");
   console.log("✔ موجودی CGI");

@@ -2,12 +2,12 @@ import { query } from "@/core";
 
 /**
  * موجودی CGI. API کاربر عادی ظرفیت واقعی سخت‌افزار را نشان نمی‌دهد (Placement فقط برای ادمین زیرساخت است)،
- * پس از نتیجه‌ی ساخت‌ها یاد می‌گیریم: «No valid host» ← آن پلن در آن ریجن تا مدتی ناموجود است.
- * اگر چند پلن مختلف یک ریجن ناموجود شوند، کل ریجن ناموجود حساب می‌شود. بعد از مهلت دوباره نمایش داده می‌شود.
+ * پس از نتیجه‌ی ساخت‌ها یاد می‌گیریم: «No valid host» ← کل آن ریجن تا مدتی (پیش‌فرض ۶ ساعت) ناموجود است.
+ * بعد از مهلت دوباره نمایش داده می‌شود. با CGI_NOSTOCK_REGION_AFTER=3 فقط همان پلن پنهان می‌شود تا ۳ پلن شکست بخورند.
  * در جدول settings ذخیره می‌شود تا با ری‌استارت پاک نشود: cgi_nostock:<region>:<flavor> = زمان پایان (ms)
  */
-const TTL_MS = (Number(process.env.CGI_NOSTOCK_MINUTES) || 60) * 60_000;
-const REGION_OUT_AFTER = 3;
+const TTL_MS = (Number(process.env.CGI_NOSTOCK_MINUTES) || 360) * 60_000;
+const REGION_OUT_AFTER = Number(process.env.CGI_NOSTOCK_REGION_AFTER) || 1;
 const PREFIX = "cgi_nostock:";
 
 export async function markNoStock(region: string, flavor: string): Promise<void> {
