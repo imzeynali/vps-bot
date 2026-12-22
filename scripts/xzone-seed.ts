@@ -8,8 +8,10 @@ async function main() {
   const { pool } = await import("../src/core");
   const r = await seedCatalog(process.argv.includes("--random-prices") ? { randomPrices: true } : {});
   console.log(`✅ پلن‌ها: ${r.plans.created} جدید | ${r.plans.activated} فعال/قیمت‌دار شد${r.plans.random ? ` (${r.plans.random} مورد با قیمت تصادفیِ موقت)` : ""} | کل ${r.plans.list.length}`);
+  console.log(`💰 قیمت ثابت اعمال شد: ${r.plans.fixed} پلن`);
+  if (r.plans.missing.length) console.log(`⚠️ این پلن‌ها در کاتالوگ API پیدا نشدند (نام محصول فرق دارد یا فروش ساعتی ندارد): ${r.plans.missing.join("، ")}`);
   if (r.plans.random) console.log("⚠️ قیمت‌های تصادفی جایگزین موقت‌اند و ربطی به هزینه‌ی واقعی X-Zone ندارند؛ قبل از فروش واقعی از «پنل مدیریت ← پلن‌ها» اصلاحشان کنید.");
-  for (const p of r.plans.list.slice(0, 25)) console.log(`   ${p.name}: ساعتی ${p.hourly ?? "?"}`);
+  for (const p of r.plans.list.slice(0, 25)) console.log(`   ${p.name}: ${p.cpu} هسته / ${p.ramMb}MB / ${p.diskGb}GB | قیمت عمده‌ی ساعتی ${p.hourly ?? "?"}`);
   console.log(`✅ سیستم‌عامل‌ها: ${r.os.upserted} مورد | ${r.os.disabled} غیرفعال شد`);
   console.log(`✅ لوکیشن‌ها: ${r.locations.active.join("، ") || "—"}`);
   if (r.locations.skipped.length) console.log(`ℹ️ رد شد (پر یا خارج از XZ_LOCATIONS): ${r.locations.skipped.join("، ")}`);

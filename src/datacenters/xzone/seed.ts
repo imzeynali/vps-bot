@@ -2,6 +2,7 @@ import { config, query, queryOne } from "@/core";
 import { COUNTRIES, COUNTRY_BY_NAME, EXCLUDE_RE, familyOfLabel, flagOf, osKeyOf, prettyLabel } from "../cgi/geo";
 import { randomHourlyPrice } from "../pricing";
 import { arr, call } from "./http";
+import { KNOWN_PLANS, PRICE_VERSION, knownPlan } from "./catalog";
 /**
  * کاتالوگ X-ZoneServers (Reseller API) را می‌خواند و در جدول‌های ربات می‌ریزد (idempotent).
  *  - پلن‌ها: GET /products (فقط VPS)؛ غیرفعال و بدون قیمت، تا قیمت (تومان) از XZ_PRICES «نام=قیمت‌ساعتی,...» یا پنل ادمین.
@@ -37,18 +38,23 @@ export function parseProducts(j: Json): ProductInfo[] {
   return arr(j, "products", "items", "data")
     .filter((p) => p.id && /vps|virtual|cloud server/i.test(`${p.category ?? ""} ${p.type ?? ""} ${p.name ?? ""}`) && !/dedicated|bare|game|licen[cs]e|domain|colocation/i.test(`${p.category ?? ""} ${p.type ?? ""} ${p.name ?? ""}`))
     .map((p) => {
-      const sp = (p.specs ?? {}) as Json;
+      // نام کلیدهای specs در API ثابت نیست (مثلاً ramGB / RAM / vCores) ← بدون حساسیت به حروف و جداکننده
+      const sp: Json = Object.fromEntries(Object.entries((p.specs ?? {}) as Json).map(([k, v]) => [k.toLowerCase().replace(/[^a-z0-9]/g, ""), v]));
       const pr = (p.pricing ?? {}) as Json;
-      const mbRaw = firstDefined(sp.ramMb, sp.ram_mb, sp.memoryMb, sp.memory_mb, p.ram_mb);
-      const ramRaw = firstDefined(sp.ram, sp.memory, sp.ramGb, sp.ram_gb, sp.memoryGb, p.ram, p.memory);
+      const known = knownPlan(String(p.name ?? ""));
+      const mbRaw = firstDefined(sp.rammb, sp.memorymb, p.ram_mb);
+      const ramRaw = firstDefined(sp.ram, sp.memory, sp.ramgb, sp.memorygb, p.ram, p.memory);
       const ram = numOf(ramRaw);
       const ramMb = mbRaw != null ? numOf(mbRaw) : /mb/i.test(String(ramRaw)) && ram > 64 ? ram : /gb/i.test(String(ramRaw)) || (ram > 0 && ram <= 512) ? Math.round(ram * 1024) : ram;
-      const diskRaw = firstDefined(sp.storage, sp.disk, sp.diskGb, sp.disk_gb, sp.storageGb, sp.ssd, sp.nvme, p.disk_gb, p.disk);
+      const diskRaw = firstDefined(sp.storage, sp.disk, sp.diskgb, sp.storagegb, sp.disksize, sp.diskspace, sp.ssd, sp.nvme, p.disk_gb, p.disk);
       const disk = numOf(diskRaw);
+      const diskGb = /tb/i.test(String(diskRaw)) ? disk * 1000 : disk;
+      const cpu = numOf(firstDefined(sp.cpu, sp.vcpu, sp.vcpus, sp.cores, sp.vcores, sp.cpucores, sp.cpucount, sp.vcpucount, p.vcpus, p.cpu));
       return {
         id: String(p.id), name: String(p.name ?? p.id),
-        cpu: numOf(firstDefined(sp.cpu, sp.vcpu, sp.vcpus, sp.cores, sp.cpuCores, sp.cpu_cores, p.vcpus, p.cpu)),
-        ramMb, diskGb: /tb/i.test(String(diskRaw)) ? disk * 1000 : disk,
+        cpu: cpu || known?.cpu || 0,
+        ramMb: ramMb || known?.ramMb || 0,
+        diskGb: diskGb || known?.diskGb || 0,
         hourly: pr.hourly != null ? String(pr.hourly) : null, monthly: pr.monthly != null ? String(pr.monthly) : null,
       };
     });
@@ -127,7 +133,7 @@ export function osEntries(images: Json[]): OsEntry[] {
 
 export interface SeedOpts { prices?: Record<string, number>; randomPrices?: boolean; rnd?: () => number }
 export interface SeedResult {
-  plans: { created: number; activated: number; random: number; list: ProductInfo[] };
+  plans: { created: number; activated: number; random: number; list: ProductInfo[]; fixed: number; missing: string[] };
   os: { upserted: number; disabled: number };
   locations: { active: string[]; skipped: string[] };
 }
@@ -156,26 +162,44 @@ export async function seedCatalog(opts: SeedOpts = {}): Promise<SeedResult> {
   const sellable = locs.filter((l) => !l.soldOut && (!config.xzone.locations.length || config.xzone.locations.includes(l.value)));
   const haveLocInfo = locs.length > 0;
 
-  let created = 0, activated = 0, random = 0;
+  let created = 0, activated = 0, random = 0, fixed = 0;
   for (const p of products) {
-    let row = await queryOne<{ id: number; hourly_price: number }>("SELECT id, hourly_price FROM plans WHERE datacenter='xzone' AND dc_ref=$1", [p.id]);
+    type PlanRow = { id: number; hourly_price: number; dc_data: { priceVer?: number } | null };
+    let row = await queryOne<PlanRow>("SELECT id, hourly_price, dc_data FROM plans WHERE datacenter='xzone' AND dc_ref=$1", [p.id]);
     if (!row) {
-      row = (await queryOne<{ id: number; hourly_price: number }>(
+      row = (await queryOne<PlanRow>(
         `INSERT INTO plans (name, cpu, ram_gb, ram_mb, disk_gb, hourly_price, active, datacenter, dc_ref)
-         VALUES ($1,$2,$3,$4,$5,0,FALSE,'xzone',$6) RETURNING id, hourly_price`,
+         VALUES ($1,$2,$3,$4,$5,0,FALSE,'xzone',$6) RETURNING id, hourly_price, dc_data`,
         [p.name, p.cpu, Math.max(1, Math.round(p.ramMb / 1024)), p.ramMb, p.diskGb, p.id],
       ))!;
       created++;
     }
     const where = haveLocInfo ? locs.filter((l) => l.productIds?.includes(p.id) ?? false).map((l) => l.value) : null;
-    await query("UPDATE plans SET dc_data = $2::jsonb WHERE id=$1", [row.id, JSON.stringify({ locations: where, os: (osByProduct.get(p.id) ?? []).map((o) => o.key) })]);
-    if (row.hourly_price !== 0) continue; // قیمت ثبت‌شده (ادمین) هرگز بازنویسی نمی‌شود
-    const explicit = prices[p.name];
-    const price = explicit ?? (randomPrices ? randomHourlyPrice({ cores: p.cpu, ramMb: p.ramMb, diskGb: p.diskGb }, opts.rnd) : 0);
+    const known = knownPlan(p.name);
+    // قیمت ثابت یک‌بار (برای هر PRICE_VERSION) روی قیمت قبلی هم می‌نشیند؛ بعد از آن ویرایش ادمین حفظ می‌شود
+    const applyKnown = !!known && (row.hourly_price === 0 || row.dc_data?.priceVer !== PRICE_VERSION);
+    const priceVer = known ? PRICE_VERSION : row.dc_data?.priceVer;
+    // مشخصات صفرِ ثبت‌شده از اجرای قبلی اصلاح می‌شود (مقدار صحیحِ موجود دست نمی‌خورد، مگر هنگام اعمال جدول ثابت)
+    await query(
+      `UPDATE plans SET
+         cpu = CASE WHEN $2::int > 0 AND ($5 OR COALESCE(cpu,0) = 0) THEN $2::int ELSE cpu END,
+         ram_gb = CASE WHEN $3::int > 0 AND ($5 OR COALESCE(ram_mb,0) = 0) THEN GREATEST(1, ROUND($3::int / 1024.0))::int ELSE ram_gb END,
+         ram_mb = CASE WHEN $3::int > 0 AND ($5 OR COALESCE(ram_mb,0) = 0) THEN $3::int ELSE ram_mb END,
+         disk_gb = CASE WHEN $4::int > 0 AND ($5 OR COALESCE(disk_gb,0) = 0) THEN $4::int ELSE disk_gb END,
+         dc_data = $6::jsonb
+       WHERE id=$1`,
+      [row.id, Math.round(p.cpu), Math.round(p.ramMb), Math.round(p.diskGb), applyKnown,
+        JSON.stringify({ locations: where, os: (osByProduct.get(p.id) ?? []).map((o) => o.key), priceVer })],
+    );
+    if (!applyKnown && row.hourly_price !== 0) continue; // قیمت ثبت‌شده (ادمین) بازنویسی نمی‌شود
+    const explicit = prices[p.name]; // XZ_PRICES بر جدول ثابت مقدم است
+    const price = explicit ?? known?.hourly ?? (randomPrices ? randomHourlyPrice({ cores: p.cpu, ramMb: p.ramMb, diskGb: p.diskGb }, opts.rnd) : 0);
+    const monthly = explicit === undefined && known ? known.monthly : price * 720;
     if (price > 0) {
-      await query("UPDATE plans SET hourly_price=$2, monthly_price=$3, active=TRUE WHERE id=$1", [row.id, price, price * 720]);
+      await query("UPDATE plans SET hourly_price=$2, monthly_price=$3, active=TRUE WHERE id=$1", [row.id, price, monthly]);
       activated++;
-      if (explicit === undefined) random++;
+      if (explicit === undefined && known) fixed++;
+      else if (explicit === undefined) random++;
     }
   }
 
@@ -199,5 +223,5 @@ export async function seedCatalog(opts: SeedOpts = {}): Promise<SeedResult> {
     );
     active.push(`${title} (${l.value})`);
   }
-  return { plans: { created, activated, random, list: products }, os: { upserted: allOs.size, disabled }, locations: { active, skipped } };
+  return { plans: { created, activated, random, list: products, fixed, missing: KNOWN_PLANS.filter((k) => !products.some((p) => knownPlan(p.name) === k)).map((k) => k.name) }, os: { upserted: allOs.size, disabled }, locations: { active, skipped } };
 }
