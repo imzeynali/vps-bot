@@ -5,6 +5,7 @@ import { getState, setState } from "@/core";
 import { dayCost } from "@/lib/purchase";
 import type { Plan } from "@/lib/types";
 import { getDatacenter, isEnabled, isPurchasable } from "@/datacenters";
+import { dcFlag } from "../dcFlag";
 import { alert, esc, fmt, uid } from "../helpers";
 import { btn, editRichAt, showRich, type Block } from "../rich";
 import { performPurchase } from "./buy";
@@ -78,6 +79,8 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
   const famMeta = (id: string) => A.families.find((f) => f.id === id) ?? A.other;
   const S_NAME = `${P}name`;
   const S_BUY = `${P}buy`;
+  /** «🇮🇷 نام» یا «🇪🇺 نام» برای عنوان صفحه‌ها */
+  const dcName = () => `${dcFlag(A.id)} ${A.title}`;
 
   /** نام پیش‌فرض سرور: <پیشوند>-<آیدی تلگرام>-<نام کاربری>-<۴ کاراکتر تصادفی> */
   function defaultName(ctx: BotContext): string {
@@ -118,7 +121,7 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
     });
     if (paged) btns.push(more ? btn("⬅️ کشورهای اصلی", `${P}:cl`) : btn("🌐 سایر کشورها...", `${P}:cm`));
     const blocks: Block[] = [
-      { t: "h", text: `🌍 انتخاب کشور — ${A.title}` },
+      { t: "h", text: `🌍 انتخاب کشور — ${dcName()}` },
       { t: "p", html: `دیتاسنتر ${esc(A.title)} دارای ${locs.length} لوکیشن فعال در ${ccs.length} کشور است.<br>کشور مورد نظر خود را برای مشاهده پلن‌ها انتخاب کنید:` },
       ...chunk(btns, 3).map((b): Block => ({ t: "btns", btns: b })),
     ];
@@ -149,7 +152,7 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
     await showRich(
       ctx,
       [
-        { t: "h", text: `📍 انتخاب لوکیشن — ${m.flag} ${m.fa}` },
+        { t: "h", text: `📍 انتخاب لوکیشن — ${m.flag} ${m.fa} — ${dcName()}` },
         { t: "p", html: `دیتاسنتر ${esc(A.title)} دارای ${locs.length} لوکیشن فعال در ${esc(m.fa)} است.<br>برای مشاهده سرورها، یک لوکیشن را انتخاب کنید:` },
         ...chunk(locs.map((l) => btn(`${stripFlag(l.title)} 📍`, `${P}:p:${l.key}:0:0`)), 2).map((b): Block => ({ t: "btns", btns: b })),
         { t: "btns", btns: [btn("⬅️ بازگشت به لیست کشورها", `${P}:cl`)] },
@@ -187,7 +190,7 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
     const trafAvail = new Set(all.filter((p) => (!cores || p.cpu === cores) && (!ram || p.ram_gb === ram)).map(tOf).filter((t): t is number => t !== null));
     const link = (c: number, r: number, t: number, pg = 0) => `${P}:p:${loc.key}:${c}:${r}:${pg}:${t}`;
     const blocks: Block[] = [
-      { t: "h", text: `⚡ انتخاب سرور — ${A.title}` },
+      { t: "h", text: `⚡ انتخاب سرور — ${dcName()}` },
       { t: "p", html: `لوکیشن: ${esc(loc.title)} | ${A.allFilters ? rows.length : all.length} سرور فعال` },
       { t: "p", html: "⚡ تعداد هسته پردازنده:" },
       ...filterBtns(coreList, cores, (v) => String(v), (v) => link(v, ram, traf), coreAvail),
@@ -231,7 +234,7 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
     await showRich(
       ctx,
       [
-        { t: "h", text: "🐧 انتخاب سیستم‌عامل" },
+        { t: "h", text: `🐧 انتخاب سیستم‌عامل — ${dcName()}` },
         { t: "p", html: `پلن انتخابی: <b>${esc(planTag(s.plan))}</b><br>لطفاً توزیع سیستم‌عامل مورد نظر خود را انتخاب کنید:` },
         ...chunk(fams, 2).map((b): Block => ({ t: "btns", btns: b.map((f) => btn(`${f.label} (${count(f.id)}) ${f.icon}`, `${P}:f:${s.loc.key}:${s.plan.id}:${f.id}`)) })),
         ...(count(A.other.id) ? [{ t: "btns", btns: [btn(`${A.other.icon} ${A.other.label} (${count(A.other.id)})`, `${P}:f:${s.loc.key}:${s.plan.id}:${A.other.id}`)] } as Block] : []),
@@ -253,7 +256,7 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
     await showRich(
       ctx,
       [
-        { t: "h", text: `${f.icon} انتخاب نسخه ${f.label}` },
+        { t: "h", text: `${f.icon} انتخاب نسخه ${f.label} — ${dcName()}` },
         { t: "p", html: `پلن انتخابی: <b>${esc(planTag(s.plan))}</b><br>نسخه سیستم‌عامل مورد نظر خود را انتخاب کنید:` },
         ...chunk(list, 2).map((b): Block => ({ t: "btns", btns: b.map((o) => btn(`${o.label} ${f.icon}`, `${P}:v:${s.loc.key}:${s.plan.id}:${o.key}`)) })),
         { t: "btns", btns: [btn("⬅️ بازگشت به پلن‌ها", `${P}:p:${s.loc.key}:0:0`), btn("🔙 سایر توزیع‌ها", `${P}:o:${s.loc.key}:${s.plan.id}`)] },
@@ -274,7 +277,7 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
     await showRich(
       ctx,
       [
-        { t: "h", text: "📝 انتخاب نام سرور" },
+        { t: "h", text: `📝 انتخاب نام سرور — ${dcName()}` },
         { t: "p", html: `می‌توانید یک نام دلخواه بفرستید یا با دکمه رد کردن را بزنید:<br>(حروف انگلیسی، عدد، خط‌تیره و نقطه؛ ۳ تا ۳۲ نویسه)<br><br>نام پیش‌فرض سیستم: <code>${esc(def)}</code>` },
         { t: "btns", btns: [btn("⏭️ رد کردن و استفاده از نام پیش‌فرض", `${P}:s:${lk}:${pid}:${ok}`, "primary")] },
       ],
@@ -299,8 +302,8 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
     }
     return {
       blocks: [
-        { t: "h", text: "⏱ دوره خرید سرور" },
-        { t: "table", kv: true, rows: [["🏢 دیتاسنتر", A.title], ["🌍 لوکیشن", loc.title], ["🧩 مشخصات سرور", planTag(plan)], ["💿 سیستم‌عامل", os!.label], ["🏷 نام سرور", name]] },
+        { t: "h", text: `⏱ دوره خرید سرور — ${dcName()}` },
+        { t: "table", kv: true, rows: [["🏢 دیتاسنتر", dcName()], ["🌍 لوکیشن", loc.title], ["🧩 مشخصات سرور", planTag(plan)], ["💿 سیستم‌عامل", os!.label], ["🏷 نام سرور", name]] },
         { t: "p", html: "لطفاً دوره پرداخت سرور را مشخص کنید:" },
         { t: "btns", btns },
         { t: "p", html: note },

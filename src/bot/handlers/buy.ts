@@ -10,7 +10,7 @@ import { alert, esc, fmt, planButton, show, specText, uid } from "../helpers";
 import { backKb } from "../keyboards";
 import { getSettings } from "@/lib/settings";
 import { codes, payerInfo, report, stamp } from "@/lib/adminGroup";
-import { locButton, withPremiumFallback } from "../premiumEmoji";
+import { dcFlag } from "../dcFlag";
 import { getDatacenter, isEnabled, isPurchasable } from "@/datacenters";
 import { KYC_DATACENTERS, isVerified } from "@/lib/identity";
 import { showKycStatus } from "./identity";
@@ -44,7 +44,7 @@ export function registerBuy(bot: Bot<BotContext>) {
       const dc = getDatacenter(id);
       if (!dc || !(await isEnabled(dc.id))) continue; // خاموش‌شده از پنل ادمین ← در منو نیست
       const ok = await isPurchasable(dc);
-      kb.add({ text: ok ? dc.title : `${dc.title} (ناموجود)`, callback_data: `dc:${dc.id}`, style: ok ? "success" : "danger" } as never);
+      kb.add({ text: `${dcFlag(dc.id)} ${dc.title}${ok ? "" : " (ناموجود)"}`, callback_data: `dc:${dc.id}`, style: ok ? "success" : "danger" } as never);
       if (++n % 2 === 0) kb.row();
     }
     if (n % 2 === 1) kb.row();
@@ -61,12 +61,10 @@ export function registerBuy(bot: Bot<BotContext>) {
     // دیتاسنتر آماده: لوکیشن‌های همان دیتاسنتر ← همان جریان استاندارد (سیستم‌عامل ← پلن ← خرید)
     const locs = await query<Loc>("SELECT key, title, datacenter FROM locations WHERE active AND datacenter=$1 ORDER BY key", [dc.id]);
     if (locs.length === 0) return alert(ctx, `برای ${dc.title} هنوز لوکیشنی تعریف نشده است.`);
-    await withPremiumFallback(ctx.api as never, async (emojiId) => {
-      const kb = new InlineKeyboard();
-      for (const l of locs) locButton(kb, l.title, `loc:${l.key}`, emojiId).row();
-      kb.text("⬅️ بازگشت", "intl");
-      await show(ctx, `🌍 <b>${esc(dc.title)}</b>\n\nلوکیشن را انتخاب کنید:`, kb);
-    });
+    const kb = new InlineKeyboard();
+    for (const l of locs) kb.text(l.title, `loc:${l.key}`).row();
+    kb.text("⬅️ بازگشت", "intl");
+    await show(ctx, `${dcFlag(dc.id)} <b>${esc(dc.title)}</b>\n\nلوکیشن را انتخاب کنید:`, kb);
   });
 
   bot.callbackQuery(/^loc:(\w+)$/, async (ctx) => {

@@ -155,7 +155,7 @@ async function main() {
 
   t("بین‌الملل ← UpCloud: ۷ کشور = ۵ کشور + «سایر»؛ کشورهای دو‌لوکیشنه با شمارش؛ ترتیب ثابت", async () => {
     await cb("intl");
-    assert.ok(labels().flat().includes("UpCloud"));
+    assert.ok(labels().flat().includes("🇪🇺 UpCloud"));
     await cb("dc:upcloud");
     assert.ok(plain().includes("دیتاسنتر UpCloud دارای 9 لوکیشن فعال در 7 کشور است."));
     assert.deepEqual(rb().map((b) => [b.text, b.data]), [
@@ -169,7 +169,7 @@ async function main() {
     await cb("uc:c:fi");
     assert.deepEqual(rb().map((b) => [b.text, b.data]), [["Helsinki #1 📍", "uc:p:up_fi-hel1:0:0"], ["Helsinki #2 📍", "uc:p:up_fi-hel2:0:0"], ["⬅️ بازگشت به لیست کشورها", "uc:cl"]]);
     await cb("uc:c:nl");
-    assert.ok(html().includes("⚡ انتخاب سرور — UpCloud") && plain().includes("لوکیشن: 🇳🇱 Amsterdam #1 | 20 سرور فعال"));
+    assert.ok(html().includes("⚡ انتخاب سرور — 🇪🇺 UpCloud") && plain().includes("لوکیشن: 🇳🇱 Amsterdam #1 | 20 سرور فعال"));
     await cb("uc:c:gb");
     assert.ok(plain().includes("🇬🇧 London #1"));
   });
@@ -234,7 +234,7 @@ async function main() {
     const big = await planRow("1xCPU-1GB");
     await cb(`uc:v:up_nl-ams1:${big.id}:up_ubuntu_2404`);
     await say("my-upcloud-1");
-    assert.ok(html().includes("<h3>⏱ دوره خرید سرور</h3>") && html().includes("<td>my-upcloud-1</td>") && html().includes("<td>Ubuntu 24.04 LTS</td>"));
+    assert.ok(html().includes("<h3>⏱ دوره خرید سرور — 🇪🇺 UpCloud</h3>") && html().includes("<td>my-upcloud-1</td>") && html().includes("<td>Ubuntu 24.04 LTS</td>"));
     assert.deepEqual(rb().filter((b) => b.data.startsWith("uc:b:")).map((b) => [b.text, b.style]), [[`⏱ ساعتی — ${(4321).toLocaleString("en-US")} ت`, "primary"], [`📅 ماهانه — ${(4321 * 720).toLocaleString("en-US")} ت`, "success"]]);
     await cb(`uc:b:h:up_nl-ams1:${big.id}:up_ubuntu_2404`);
     assert.equal((await queryOne<any>("SELECT balance FROM users WHERE id=901"))!.balance, 50000000 - 4321);

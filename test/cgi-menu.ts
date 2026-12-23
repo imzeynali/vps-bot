@@ -73,10 +73,10 @@ async function main() {
 
   t("بین‌الملل ← CGI: انتخاب کشور (rich): شمارش لوکیشن/کشور، دکمه‌های داخل متن، فقط یک دکمه‌ی inline زیر پیام", async () => {
     await cb("intl");
-    assert.ok(labels().flat().includes("CGI"));
+    assert.ok(labels().flat().includes("🇪🇺 CGI"));
     await cb("dc:cgi");
     assert.equal(lastRich()?.payload.rich_message.is_rtl, true);
-    assert.ok(html().includes("<h3>🌍 انتخاب کشور — CGI</h3>"));
+    assert.ok(html().includes("<h3>🌍 انتخاب کشور — 🇪🇺 CGI</h3>"));
     assert.ok(plain().includes("دیتاسنتر CGI دارای 5 لوکیشن فعال در 4 کشور است."));
     assert.deepEqual(rb().map((b) => [b.text, b.data]), [["🇫🇮 فنلاند", "cg:c:fi"], ["🇳🇱 هلند", "cg:c:nl"], ["🇱🇻 لتونی (2)", "cg:c:lv"], ["🇫🇷 فرانسه", "cg:c:fr"]]);
     assert.equal((html().match(/<tg-button-row>/g) ?? []).length, 2); // سه‌تا‌سه‌تا
@@ -97,7 +97,7 @@ async function main() {
 
   t("کشور با دو لوکیشن (لتونی): Riga 1 و Riga 2 + بازگشت به کشورها؛ کشور تک‌لوکیشن مستقیم به سرورها می‌رود", async () => {
     await cb("cg:c:lv");
-    assert.ok(html().includes("<h3>📍 انتخاب لوکیشن — 🇱🇻 لتونی</h3>"));
+    assert.ok(html().includes("<h3>📍 انتخاب لوکیشن — 🇱🇻 لتونی — 🇪🇺 CGI</h3>"));
     assert.ok(plain().includes("دیتاسنتر CGI دارای 2 لوکیشن فعال در لتونی است."));
     assert.deepEqual(rb().map((b) => [b.text, b.data]), [["Riga 1 📍", "cg:p:cgi_lv:0:0"], ["Riga 2 📍", "cg:p:cgi_lv2:0:0"], ["⬅️ بازگشت به لیست کشورها", "cg:cl"]]);
     await cb("cg:c:fi"); // یک لوکیشن ← مستقیم مرحله‌ی سرورها (هنوز قیمتی ثبت نشده)
@@ -130,7 +130,7 @@ async function main() {
   t("انتخاب سرور: فیلتر «همه» + هسته/رم، جدول (هارد/رم/هسته/قیمت ماهانه)، دکمه‌ی خرید هر پلن، راهنمای خرید، ریست و تغییر لوکیشن", async () => {
     await cb("cg:p:cgi_fi:0:0");
     const p1 = await planId("hostvds-1"), p2 = await planId("hostvds-2");
-    assert.ok(html().includes("<h3>⚡ انتخاب سرور — CGI</h3>"));
+    assert.ok(html().includes("<h3>⚡ انتخاب سرور — 🇪🇺 CGI</h3>"));
     assert.ok(plain().includes("لوکیشن: 🇫🇮 Helsinki | 2 سرور فعال"));
     assert.ok(html().includes("<table bordered compact><tr><th>هارد</th><th>رم</th><th>هسته</th><th>قیمت ماهانه</th></tr><tr><td>10GB SSD</td><td>1GB</td><td>1 هسته</td><td>2,270,880 ت</td></tr></table>"));
     assert.ok(html().includes("<td>3,600,000 ت</td>"));
@@ -176,7 +176,7 @@ async function main() {
   t("انتخاب توزیع: پلن انتخابی + دکمه‌ی هر توزیع با تعداد نسخه و آیکون؛ توزیع‌های ریجن بر اساس ایمیج‌های موجود", async () => {
     const p1 = await planId("hostvds-1");
     await cb(`cg:o:cgi_fi:${p1}`);
-    assert.ok(html().includes("<h3>🐧 انتخاب سیستم‌عامل</h3>"));
+    assert.ok(html().includes("<h3>🐧 انتخاب سیستم‌عامل — 🇪🇺 CGI</h3>"));
     assert.ok(plain().includes("پلن انتخابی: hostvds-1 (1-1)") && plain().includes("لطفاً توزیع سیستم‌عامل مورد نظر خود را انتخاب کنید:"));
     assert.deepEqual(rb().map((b) => [b.text, b.data]), [
       ["Ubuntu (3) 🐧", `cg:f:cgi_fi:${p1}:ubuntu`], ["Debian (1) 🔴", `cg:f:cgi_fi:${p1}:debian`], ["⬅️ بازگشت به پلن‌ها", "cg:p:cgi_fi:0:0"],
@@ -189,7 +189,7 @@ async function main() {
   t("انتخاب نسخه: Ubuntu 24.04 LTS … + بازگشت به پلن‌ها / سایر توزیع‌ها", async () => {
     const p1 = await planId("hostvds-1");
     await cb(`cg:f:cgi_fi:${p1}:ubuntu`);
-    assert.ok(html().includes("<h3>🐧 انتخاب نسخه Ubuntu</h3>"));
+    assert.ok(html().includes("<h3>🐧 انتخاب نسخه Ubuntu — 🇪🇺 CGI</h3>"));
     assert.ok(plain().includes("نسخه سیستم‌عامل مورد نظر خود را انتخاب کنید:"));
     assert.deepEqual(rb().map((b) => [b.text, b.data]), [
       ["Ubuntu 24.04 LTS 🐧", `cg:v:cgi_fi:${p1}:cg_ubuntu_2404`], ["Ubuntu 22.04 LTS 🐧", `cg:v:cgi_fi:${p1}:cg_ubuntu_2204`], ["Ubuntu 20.04 LTS 🐧", `cg:v:cgi_fi:${p1}:cg_ubuntu_2004`],
@@ -204,7 +204,7 @@ async function main() {
   t("نام سرور: پیش‌فرض سیستم + دکمه‌ی رد کردن؛ state ذخیره می‌شود", async () => {
     const p1 = await planId("hostvds-1");
     await cb(`cg:v:cgi_fi:${p1}:cg_ubuntu_2404`);
-    assert.ok(html().includes("<h3>📝 انتخاب نام سرور</h3>"));
+    assert.ok(html().includes("<h3>📝 انتخاب نام سرور — 🇪🇺 CGI</h3>"));
     const def = /<code>(cgi-901-usr-[0-9a-f]{4})<\/code>/.exec(html())?.[1];
     assert.ok(def, "نام پیش‌فرض: cgi-<آیدی>-<یوزرنیم>-<۴hex>");
     assert.deepEqual(rbBy("⏭️ رد کردن و استفاده از نام پیش‌فرض"), { data: `cg:s:cgi_fi:${p1}:cg_ubuntu_2404`, style: "primary", text: "⏭️ رد کردن و استفاده از نام پیش‌فرض" });
@@ -222,13 +222,13 @@ async function main() {
     assert.ok(out.some((o) => o.method === "deleteMessage" && o.payload.message_id === 77), "پیام نام کاربر باید پاک شود");
     const edit = out.find((o) => o.method === "editMessageText" && o.payload.rich_message)!;
     assert.equal(edit.payload.message_id, 5); // همان پیام درخواست نام
-    assert.ok(html().includes("<h3>⏱ دوره خرید سرور</h3>"));
+    assert.ok(html().includes("<h3>⏱ دوره خرید سرور — 🇪🇺 CGI</h3>"));
     assert.equal((await queryOne<any>("SELECT state, state_data FROM users WHERE id=901"))!.state_data.name, "my-server_1");
   });
 
   t("دوره خرید: جدول مشخصات (دیتاسنتر/لوکیشن/مشخصات/سیستم‌عامل/نام) + ساعتی (آبی) و ماهانه (سبز) با قیمت همان سرعت", async () => {
     const p1 = await planId("hostvds-1");
-    assert.ok(html().includes("<tr><th>🏢 دیتاسنتر</th><td>CGI</td></tr>"));
+    assert.ok(html().includes("<tr><th>🏢 دیتاسنتر</th><td>🇪🇺 CGI</td></tr>"));
     assert.ok(html().includes("<tr><th>🌍 لوکیشن</th><td>🇫🇮 Helsinki</td></tr>"));
     assert.ok(html().includes("<tr><th>🧩 مشخصات سرور</th><td>hostvds-1 (1-1)</td></tr>"));
     assert.ok(html().includes("<tr><th>💿 سیستم‌عامل</th><td>Ubuntu 24.04 LTS</td></tr>"));
@@ -330,7 +330,7 @@ async function main() {
     const { resetRichState } = await import("../src/bot/rich");
     failRich = true;
     await cb("dc:cgi");
-    assert.ok(text().includes("انتخاب کشور — CGI") && text().includes("5 لوکیشن") === false || text().includes("انتخاب کشور — CGI"));
+    assert.ok(text().includes("انتخاب کشور — 🇪🇺 CGI") && text().includes("5 لوکیشن") === false || text().includes("انتخاب کشور — 🇪🇺 CGI"));
     const flat = rows().flat().map((b) => b.callback_data);
     assert.ok(flat.includes("cg:c:fi") && flat.includes("cg:c:lv") && flat.includes("intl"));
     out.length = 0;
@@ -339,13 +339,13 @@ async function main() {
     failRich = false;
     resetRichState();
     await cb("cg:cl");
-    assert.ok(html().includes("انتخاب کشور — CGI"));
+    assert.ok(html().includes("انتخاب کشور — 🇪🇺 CGI"));
   });
 
   t("خاموش شدن CGI از پنل ادمین: دکمه‌ی CGI دیگر قابل ورود نیست", async () => {
     await DC.setEnabled("cgi", false);
     await cb("intl");
-    assert.ok(!labels().flat().includes("CGI"));
+    assert.ok(!labels().flat().includes("🇪🇺 CGI"));
     await cb("dc:cgi");
     assert.equal(toast(), "دیتاسنتر نامعتبر");
     await DC.setEnabled("cgi", true);
