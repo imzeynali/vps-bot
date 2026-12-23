@@ -7,6 +7,7 @@ import { retryOnFlood, singleFlight } from "./load";
 import { esc, reportError, stamp } from "@/lib/adminGroup";
 import { registerStart } from "./handlers/start";
 import { registerBuy } from "./handlers/buy";
+import { registerIdentity } from "./handlers/identity";
 import { registerPremiumEmoji } from "./premiumEmoji";
 import { installPremiumButtons, registerPremiumButtonsAdmin } from "./premiumButtons";
 import { registerBuyCgi } from "./handlers/buyCgi";
@@ -61,6 +62,7 @@ function createBot(): Bot<BotContext> {
   registerAdminMiniApp(bot); // دکمه‌ی منوی مینی‌اپ برای ادمین‌ها
   installPremiumButtons(bot); // ایموجی پرمیوم روی همه‌ی دکمه‌های inline (مبدل API)
   registerStart(bot);
+  registerIdentity(bot); // احراز هویت خرید سرور ایران (باید قبل از هندلرهای خرید باشد)
   registerPremiumEmoji(bot);
   registerPremiumButtonsAdmin(bot); // /emojibtn /emojimap /emojivar (پک دکمه‌ها)
   // ↑ پایین‌تر: شناسه‌ی ایموجی پرمیوم پرچم ایران (/setemoji /emoji) در registerPremiumEmoji

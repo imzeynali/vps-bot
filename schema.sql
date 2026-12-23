@@ -266,3 +266,15 @@ CREATE INDEX IF NOT EXISTS idx_services_label       ON services((dc_meta->>'labe
 CREATE INDEX IF NOT EXISTS idx_users_referrer       ON users(referrer_id);
 CREATE INDEX IF NOT EXISTS idx_referral_referrer    ON referral_earnings(referrer_id);
 CREATE INDEX IF NOT EXISTS idx_payments_user        ON payments(user_id);
+
+-- ── احراز هویت (شاهکار) برای خرید سرور ایران؛ verified_at خالی = تأییدنشده ──
+CREATE TABLE IF NOT EXISTS user_identity (
+    user_id       BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    first_name    TEXT,
+    last_name     TEXT,
+    national_code TEXT,
+    mobile        TEXT,
+    verified_at   TIMESTAMPTZ,
+    attempts      INT NOT NULL DEFAULT 0,               -- تعداد استعلام در پنجره‌ی ۲۴ ساعته
+    window_start  TIMESTAMPTZ NOT NULL DEFAULT now()
+);

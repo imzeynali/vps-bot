@@ -26,7 +26,7 @@ export function registerWallet(bot: Bot<BotContext>) {
       `👤 <b>حساب کاربری</b>\n\nآیدی عددی: <code>${u.id}</code>\n` +
         `موجودی: <b>${fmt(u.balance)}</b> تومان\nسرورهای فعال: ${n?.n ?? 0}\n` +
         `تاریخ عضویت: ${u.created_at.toISOString().slice(0, 10)}`,
-      backKb([["💳 شارژ حساب", "topup"], ["💰 درآمدزایی", "referral"]]),
+      backKb([["💳 شارژ حساب", "topup"], ["💰 درآمدزایی", "referral"], ["🪪 احراز هویت", "kyc"]]),
     );
   });
 

@@ -14,7 +14,7 @@ set -uo pipefail
 cd /tmp 2>/dev/null || true
 
 # ───────────────────────────── Settings ─────────────────────────────
-INSTALLER_VERSION="1.10.0"
+INSTALLER_VERSION="1.11.0"
 DEFAULT_REPO="YOUR_GITHUB_USERNAME/vps-bot-next"   # ← replace with your own repo
 APP_USER="vpsbot"
 INSTALL_ROOT="/opt/vps-bot"
@@ -42,6 +42,7 @@ VIRTUA_API_KEY=""
 UPCLOUD_TOKEN=""
 XZ_API_KEY=""
 XZ_SIGNING_SECRET=""
+ZOHAL_TOKEN=""
 H3C_LOCS=(mia dfw sfo waw ala mnl)
 h3c_default_region() { case "$1" in mia) echo Miami;; dfw) echo Dallas;; sfo) echo SanFrancisco;; waw) echo Warsaw;; ala) echo Almaty;; mnl) echo Manila;; *) echo "-";; esac; }
 h3c_title() { case "$1" in mia) echo "🇺🇸 Miami";; dfw) echo "🇺🇸 Dallas";; sfo) echo "🇺🇸 San Francisco";; waw) echo "🇵🇱 Warsaw";; ala) echo "🇰🇿 Almaty";; mnl) echo "🇵🇭 Manila";; *) echo "$1";; esac; }
@@ -854,6 +855,36 @@ do_xzone() {
   xzone_setup
 }
 
+# ── Zohal (Shahkar identity check, required before buying an Iran server) ──
+zohal_configured() { [[ -n "$(env_get ZOHAL_TOKEN)" ]]; }
+
+ask_zohal_token() {
+  ZOHAL_TOKEN=""
+  info "Buyers of Iran servers (Pishgaman / Respina / Fanava) must pass a one-time identity check (national code ↔ mobile)."
+  info "Get the API token from ${B}dashboard.zohal.io${R} and allow THIS server's IP there: ${B}$(public_ip)${R}"
+  warn "Without a token nobody can be verified, so Iran servers cannot be bought."
+  confirm "Enter the Zohal API token now?" y || return 0
+  prompt_secret ZOHAL_TOKEN "Zohal API token (hidden)"
+}
+
+step_env_zohal() {
+  [[ -n "$ZOHAL_TOKEN" ]] || return 0
+  env_put ZOHAL_TOKEN "$ZOHAL_TOKEN"
+  chown "$APP_USER":"$APP_USER" "$ENV_FILE"; chmod 600 "$ENV_FILE"
+}
+
+do_zohal() {
+  need_root
+  is_installed || { err "Not installed."; return 1; }
+  load_meta
+  section "Zohal — identity verification"
+  zohal_configured && info "A token is already set; entering a new one replaces it."
+  ask_zohal_token
+  [[ -n "$ZOHAL_TOKEN" ]] || { info "Skipped."; return 0; }
+  step_env_zohal
+  systemctl restart "$SERVICE" && ok "Saved and restarted."
+}
+
 step_npm_install() { app_run "npm ci --no-audit --no-fund || npm install --no-audit --no-fund"; }
 step_migrate()     { app_run "npm run migrate"; }
 step_build()       { app_run "npm run build"; }
@@ -1064,6 +1095,9 @@ do_install() {
     confirm "Does the panel use a self-signed / invalid SSL certificate?" n && VIRT_INSECURE="1"
   fi
 
+  section "Identity verification (Zohal)"
+  ask_zohal_token
+
   section "International providers (all optional)"
   info "Choose which providers to set up now. Skipped ones stay hidden from users; add them any time later with:"
   info "${B}vpsbot cgi${R}  |  ${B}vpsbot h3c${R}  |  ${B}vpsbot virtua${R}  |  ${B}vpsbot upcloud${R}  |  ${B}vpsbot xzone${R}"
@@ -1092,6 +1126,7 @@ do_install() {
   printf "  %-18s %s\n" "Virtua.Cloud" "$([[ -n "$VIRTUA_API_KEY" ]] && echo "configured (catalog is imported in the next step)" || echo "not configured (run: vpsbot virtua later)")"
   printf "  %-18s %s\n" "UpCloud"     "$([[ -n "$UPCLOUD_TOKEN" ]] && echo "configured (catalog is imported in the next step)" || echo "not configured (run: vpsbot upcloud later)")"
   printf "  %-18s %s\n" "X-ZoneServers" "$([[ -n "$XZ_API_KEY" ]] && echo "configured (catalog is imported in the next step)" || echo "not configured (run: vpsbot xzone later)")"
+  printf "  %-18s %s\n" "Zohal (KYC)" "$([[ -n "$ZOHAL_TOKEN" ]] && echo "configured" || echo "not configured (run: vpsbot zohal later)")"
   printf "  %-18s %s\n" "App port"   "127.0.0.1:${PORT}"
   printf "  %-18s %s\n" "Install dir" "$APP_DIR"
   echo
@@ -1111,6 +1146,7 @@ do_install() {
   run_step "Writing Virtua configuration"                              step_env_virtua || return 1
   run_step "Writing UpCloud configuration"                             step_env_upcloud || return 1
   run_step "Writing X-Zone configuration"                              step_env_xzone || return 1
+  run_step "Writing Zohal configuration"                               step_env_zohal || return 1
   save_meta
   run_step "Installing dependencies (npm)"                             step_npm_install || return 1
   run_step "Creating database tables"                                  step_migrate  || return 1
@@ -1220,6 +1256,11 @@ do_update() {
       run_step "Refreshing the 3HCloud catalog" app_run "npm run --silent h3c:seed" || warn "3HCloud catalog refresh failed (see $LOG_FILE)."
     fi
   fi
+  if ! zohal_configured; then
+    section "Identity verification (Zohal)"
+    ask_zohal_token
+    step_env_zohal
+  fi
   run_step "Building the application"       step_build       || return 1
   run_step "Restarting the bot"             systemctl restart "$SERVICE" || return 1
   run_step "Refreshing the 'vpsbot' command" step_command
@@ -1288,15 +1329,15 @@ settings_menu() {
   need_root
   is_installed || { err "Not installed."; pause; return; }
   load_meta
-  local keys=(BOT_TOKEN ADMIN_IDS SUPPORT_USERNAME CARD_NUMBER CARD_OWNER MIN_TOPUP MIN_BALANCE_TO_BUY REF_PERCENT VIRT_URL VIRT_API_KEY VIRT_API_PASS VIRT_INSECURE_TLS VIRT_USER_PREFIX VIRT_USER_DOMAIN VIRT_USER_START VPS_HOSTNAME_TEMPLATE CGI_AUTH_URL CGI_APP_CRED_ID CGI_APP_CRED_SECRET CGI_SECURITY_GROUP CGI_REGION CGI_REGION_MAP H3C_AUTH_URL H3C_USERNAME H3C_PASSWORD H3C_PROJECT H3C_USER_DOMAIN H3C_PROJECT_DOMAIN H3C_REGION_MAP H3C_NETWORK H3C_SECURITY_GROUP H3C_VOLUME_TYPE H3C_PRICES VIRTUA_API_KEY VIRTUA_PROJECT VIRTUA_PASSWORD_FIELD VIRTUA_PRICES UPCLOUD_TOKEN UPCLOUD_ZONES UPCLOUD_PASSWORD_MODE UPCLOUD_PRICES XZ_API_KEY XZ_SIGNING_SECRET XZ_LOCATIONS XZ_PRICES)
-  local labels=("Bot token" "Admin IDs" "Support username" "Card number" "Card owner" "Minimum top-up" "Minimum balance to buy" "Referral percent" "Virtualizor URL" "Virtualizor API key" "Virtualizor API pass" "Self-signed SSL (1/0)" "Panel user e-mail prefix" "Panel user e-mail domain" "First user number" "VPS hostname template" "CGI Keystone URL" "CGI credential ID" "CGI credential secret" "CGI security group" "CGI default region" "CGI location→region map" "3HCloud Keystone URL template ({code})" "3HCloud API username" "3HCloud API password" "3HCloud project" "3HCloud user domain" "3HCloud project domain" "3HCloud location→region map" "3HCloud public network" "3HCloud security group" "3HCloud disk type" "3HCloud flavor prices" "Virtua API key" "Virtua project UUID" "Virtua password field" "Virtua offer prices" "UpCloud API token" "UpCloud zones" "UpCloud password mode" "UpCloud plan prices" "X-Zone API key" "X-Zone signing secret" "X-Zone locations" "X-Zone plan prices")
+  local keys=(BOT_TOKEN ADMIN_IDS SUPPORT_USERNAME CARD_NUMBER CARD_OWNER MIN_TOPUP MIN_BALANCE_TO_BUY REF_PERCENT VIRT_URL VIRT_API_KEY VIRT_API_PASS VIRT_INSECURE_TLS VIRT_USER_PREFIX VIRT_USER_DOMAIN VIRT_USER_START VPS_HOSTNAME_TEMPLATE CGI_AUTH_URL CGI_APP_CRED_ID CGI_APP_CRED_SECRET CGI_SECURITY_GROUP CGI_REGION CGI_REGION_MAP H3C_AUTH_URL H3C_USERNAME H3C_PASSWORD H3C_PROJECT H3C_USER_DOMAIN H3C_PROJECT_DOMAIN H3C_REGION_MAP H3C_NETWORK H3C_SECURITY_GROUP H3C_VOLUME_TYPE H3C_PRICES VIRTUA_API_KEY VIRTUA_PROJECT VIRTUA_PASSWORD_FIELD VIRTUA_PRICES UPCLOUD_TOKEN UPCLOUD_ZONES UPCLOUD_PASSWORD_MODE UPCLOUD_PRICES XZ_API_KEY XZ_SIGNING_SECRET XZ_LOCATIONS XZ_PRICES ZOHAL_TOKEN)
+  local labels=("Bot token" "Admin IDs" "Support username" "Card number" "Card owner" "Minimum top-up" "Minimum balance to buy" "Referral percent" "Virtualizor URL" "Virtualizor API key" "Virtualizor API pass" "Self-signed SSL (1/0)" "Panel user e-mail prefix" "Panel user e-mail domain" "First user number" "VPS hostname template" "CGI Keystone URL" "CGI credential ID" "CGI credential secret" "CGI security group" "CGI default region" "CGI location→region map" "3HCloud Keystone URL template ({code})" "3HCloud API username" "3HCloud API password" "3HCloud project" "3HCloud user domain" "3HCloud project domain" "3HCloud location→region map" "3HCloud public network" "3HCloud security group" "3HCloud disk type" "3HCloud flavor prices" "Virtua API key" "Virtua project UUID" "Virtua password field" "Virtua offer prices" "UpCloud API token" "UpCloud zones" "UpCloud password mode" "UpCloud plan prices" "X-Zone API key" "X-Zone signing secret" "X-Zone locations" "X-Zone plan prices" "Zohal API token")
   while true; do
     banner; section "Bot settings"
     local i v
     for i in "${!keys[@]}"; do
       v="$(env_get "${keys[$i]}")"
       [[ "${keys[$i]}" == BOT_TOKEN ]] && v="${v%%:*}:••••••••"
-      [[ ( "${keys[$i]}" == VIRT_API_* || "${keys[$i]}" == CGI_APP_CRED_SECRET || "${keys[$i]}" == H3C_PASSWORD || "${keys[$i]}" == VIRTUA_API_KEY || "${keys[$i]}" == UPCLOUD_TOKEN || "${keys[$i]}" == XZ_API_KEY || "${keys[$i]}" == XZ_SIGNING_SECRET ) && -n "$v" ]] && v="${v:0:4}••••••••"
+      [[ ( "${keys[$i]}" == VIRT_API_* || "${keys[$i]}" == CGI_APP_CRED_SECRET || "${keys[$i]}" == H3C_PASSWORD || "${keys[$i]}" == VIRTUA_API_KEY || "${keys[$i]}" == UPCLOUD_TOKEN || "${keys[$i]}" == XZ_API_KEY || "${keys[$i]}" == XZ_SIGNING_SECRET || "${keys[$i]}" == ZOHAL_TOKEN ) && -n "$v" ]] && v="${v:0:4}••••••••"
       printf "   ${CYN}%d${R}  %-24s ${D}%s${R}\n" "$((i + 1))" "${labels[$i]}" "$v"
     done
     printf "   ${CYN}e${R}  Edit .env.local in nano\n"
@@ -1314,7 +1355,7 @@ settings_menu() {
       [0-9]|[1-9][0-9])
         (( c >= 1 && c <= ${#keys[@]} )) || continue
         local k="${keys[$((c - 1))]}" nv
-        if [[ "$k" == CGI_APP_CRED_SECRET || "$k" == H3C_PASSWORD || "$k" == VIRTUA_API_KEY || "$k" == UPCLOUD_TOKEN || "$k" == XZ_API_KEY || "$k" == XZ_SIGNING_SECRET ]]; then prompt_secret nv "New value for ${labels[$((c - 1))]} (hidden)"; env_put "$k" "$nv"
+        if [[ "$k" == CGI_APP_CRED_SECRET || "$k" == H3C_PASSWORD || "$k" == VIRTUA_API_KEY || "$k" == UPCLOUD_TOKEN || "$k" == XZ_API_KEY || "$k" == XZ_SIGNING_SECRET || "$k" == ZOHAL_TOKEN ]]; then prompt_secret nv "New value for ${labels[$((c - 1))]} (hidden)"; env_put "$k" "$nv"
         else prompt nv "New value for ${labels[$((c - 1))]}" "" '.+' "Cannot be empty."; env_set "$k" "$nv"; fi
         systemctl restart "$SERVICE" && ok "Saved and restarted."
         [[ "$k" == BOT_TOKEN ]] && do_webhook
@@ -1420,6 +1461,7 @@ Usage: vpsbot [command]
   virtua         Virtua.Cloud wizard: read account, catalog import, live test
   upcloud        UpCloud wizard: read account, zones, catalog import, live test
   xzone          X-ZoneServers wizard: read account & limits, catalog import, live test
+  zohal          set or replace the Zohal API token (identity check for Iran servers)
   backup         dump the database to ${BACKUP_DIR}
   uninstall      remove the bot
 EOF
@@ -1446,6 +1488,7 @@ case "${1:-menu}" in
   virtua)         do_virtua ;;
   upcloud)        do_upcloud ;;
   xzone)          do_xzone ;;
+  zohal)          do_zohal ;;
   backup)         do_backup ;;
   uninstall)      do_uninstall ;;
   -h|--help|help) usage ;;

@@ -12,6 +12,7 @@
     "test:concurrency": "tsx --env-file=.env.local test/concurrency.ts",
     "test:cgisg": "tsx test/cgi-secgroup.ts",
     "test:cgistock": "tsx --env-file=.env.local test/cgi-stock.ts",
+    "test:identity": "tsx --env-file=.env.local test/identity.ts",
     "test:virt": "tsx --env-file=.env.local test/e2e.ts",
     "virt:discover": "tsx --env-file=.env.local scripts/virt-discover.ts",
     "test:admin": "tsx --env-file=.env.local test/admin-ui.ts",
@@ -48,7 +49,7 @@
     "test:rich": "tsx test/rich.ts",
     "test:wallet": "tsx --env-file=.env.local test/wallet.ts",
     "test:cgi": "tsx --env-file=.env.local test/cgi.ts",
-    "test": "npm run test:virt && npm run test:admin && npm run test:dc && npm run test:cgi && npm run test:cgimenu && npm run test:upcloudmenu && npm run test:xzonemenu && npm run test:h3chttp && npm run test:virtua && npm run test:upcloud && npm run test:xzone && npm run test:apiadmin && npm run test:buttons && npm run test:rich && npm run test:wallet"
+    "test": "npm run test:virt && npm run test:admin && npm run test:dc && npm run test:cgi && npm run test:cgimenu && npm run test:upcloudmenu && npm run test:xzonemenu && npm run test:h3chttp && npm run test:virtua && npm run test:upcloud && npm run test:xzone && npm run test:apiadmin && npm run test:buttons && npm run test:rich && npm run test:wallet && npm run test:identity"
   },
   "dependencies": {
     "grammy": "^1.30.0",

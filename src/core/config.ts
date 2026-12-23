@@ -39,6 +39,12 @@ const baseConfig = {
     timeoutMs: num(process.env.VIRT_TIMEOUT_MS, 60000),
   },
   // ── دیتاسنتر CGI (بین‌الملل) — API هنوز متصل نشده؛ مقادیر بعداً تکمیل می‌شود ──
+  // زحل: استعلام شاهکار برای احراز هویت (IP سرور ربات باید در پنل زحل ثبت شود)
+  zohal: {
+    token: (process.env.ZOHAL_TOKEN ?? "").trim(),
+    baseUrl: (process.env.ZOHAL_BASE_URL || "https://service.zohal.io").trim().replace(/\/+$/, ""),
+    timeoutMs: Number(process.env.ZOHAL_TIMEOUT_MS) || 15_000,
+  },
   cgi: {
     defaultMbps: num(process.env.CGI_DEFAULT_MBPS, 1000), // سرعت پورت همه‌ی سرورها در جریان خرید (قیمت از همین ردیف bandwidth_prices)
     authUrl: (process.env.CGI_AUTH_URL ?? "").trim().replace(/\/+$/, ""), // …/identity/v3
