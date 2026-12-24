@@ -1,3 +1,4 @@
+import { config } from "./config";
 import { query, queryOne } from "./db";
 import { normalizeDigits } from "@/bot/helpers";
 
@@ -8,6 +9,11 @@ export const MAX_ATTEMPTS = 5;
 
 export async function isVerified(userId: number): Promise<boolean> {
   return !!(await queryOne("SELECT 1 FROM user_identity WHERE user_id=$1 AND verified_at IS NOT NULL", [userId]));
+}
+
+/** ادمین‌ها (ADMIN_IDS) برای خرید سرور ایران احراز هویت لازم ندارند */
+export async function canBuyKycServers(userId: number): Promise<boolean> {
+  return config.admins.includes(userId) || isVerified(userId);
 }
 
 /** یک استعلام را اتمیک رزرو می‌کند؛ false = سقف امروز پر شده */

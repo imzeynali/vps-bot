@@ -6,7 +6,7 @@ import { queryOne } from "@/lib/db";
 import { payerInfo, report, reportError, stamp } from "@/lib/adminGroup";
 import { shahkar } from "@/lib/zohal";
 import {
-  KYC_DATACENTERS, claimAttempt, isVerified, parseFullName, parseMobile, parseNationalCode, refundAttempt, saveVerified,
+  KYC_DATACENTERS, canBuyKycServers, claimAttempt, isVerified, parseFullName, parseMobile, parseNationalCode, refundAttempt, saveVerified,
 } from "@/lib/identity";
 import { esc, show, uid } from "../helpers";
 
@@ -117,7 +117,7 @@ async function verify(ctx: BotContext, d: Data, mobile: string) {
 export function registerIdentity(bot: Bot<BotContext>) {
   // دروازه: باید قبل از هندلرهای خرید ثبت شود
   bot.callbackQuery(IRAN_CALLBACK, async (ctx, next) => {
-    if (await isVerified(uid(ctx))) return next();
+    if (await canBuyKycServers(uid(ctx))) return next();
     const data = ctx.callbackQuery.data;
     await showKycStatus(ctx, data.startsWith("dc:") ? data.slice(3) : DC_OF_PREFIX[data.slice(0, 2)]);
   });

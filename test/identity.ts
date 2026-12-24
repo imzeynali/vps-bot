@@ -25,7 +25,7 @@ async function main() {
   const { getBot } = await import("../src/bot/index");
   const { query, queryOne, pool } = await import("../src/core");
   const { parseMobile, parseNationalCode } = await import("../src/lib/identity");
-  await query("DELETE FROM users WHERE id IN (911, 912)");
+  await query("DELETE FROM users WHERE id IN (900, 911, 912)");
 
   const bot = getBot();
   const out: { method: string; payload: any }[] = [];
@@ -125,8 +125,17 @@ async function main() {
   await cb("kyc:start"); await fill();
   assert.ok(text().includes("با موفقیت"));
 
+  // ادمین (ADMIN_IDS) بدون احراز هویت از دروازه‌ی خرید رد می‌شود
+  id = 900;
+  await say("/start");
+  for (const d of ["dc:pishgaman", "dc:respina", "dc:fanava", `buyc:h:${plan!.id}:x:y`]) {
+    await cb(d);
+    assert.ok(!text().includes("انجام نشده") && !buttons().includes("kyc:start"), d);
+  }
+  assert.equal(await row(), null);
+
   await query("DELETE FROM plans WHERE id=$1", [plan!.id]);
-  await query("DELETE FROM users WHERE id IN (911, 912)");
+  await query("DELETE FROM users WHERE id IN (900, 911, 912)");
   console.log("✅ identity: همه‌ی آزمون‌ها موفق");
   await pool.end();
   srv.close();
