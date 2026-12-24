@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { BellRing, CircleCheck, CircleX, CreditCard, Globe, Megaphone, Server, TriangleAlert, UserPlus, Users, Wallet, type LucideIcon } from "lucide-react";
 import { query, queryOne } from "@/core";
-import { listDatacenters, isEnabled } from "@/datacenters";
+import { listDatacenters, isEnabled, isSoldOut } from "@/datacenters";
 import { ago, compact, dayLabel, num, when } from "@/web/format";
 import { Badge, DT, Empty, Stat } from "../_c/ui";
 
@@ -43,7 +43,7 @@ export default async function Dashboard() {
     query<{ id: number; user_id: number; username: string | null; amount: number; status: string; created_at: Date }>(
       "SELECT p.id, p.user_id, u.username, p.amount, p.status, p.created_at FROM payments p JOIN users u ON u.id=p.user_id ORDER BY p.id DESC LIMIT 6"),
   ]);
-  const dcs = await Promise.all(listDatacenters().map(async (d) => ({ id: d.id, title: d.title, ok: d.implemented && d.isConfigured(), on: await isEnabled(d.id) })));
+  const dcs = await Promise.all(listDatacenters().map(async (d) => ({ id: d.id, title: d.title, ok: d.implemented && d.isConfigured(), on: await isEnabled(d.id), soldOut: await isSoldOut(d.id) })));
   const max = Math.max(1, ...days.map((d) => Number(d.sum)));
   const total14 = days.reduce((a, d) => a + Number(d.sum), 0);
 
@@ -72,7 +72,7 @@ export default async function Dashboard() {
             {dcs.map((d) => (
               <div className="li tight" key={d.id}>
                 <div><b>{d.title}</b>{(byDc.find((x) => x.datacenter === d.id)?.n ?? 0) > 0 && <small>{num(byDc.find((x) => x.datacenter === d.id)?.n)} سرویس فعال</small>}</div>
-                <div className="end">{!d.ok ? <Badge tone="warn">تنظیم‌نشده</Badge> : <Badge tone={d.on ? "ok" : "bad"}>{d.on ? "در منوی خرید" : "خاموش"}</Badge>}</div>
+                <div className="end">{!d.ok ? <Badge tone="warn">تنظیم‌نشده</Badge> : d.on && d.soldOut ? <Badge tone="bad">ناموجود</Badge> : <Badge tone={d.on ? "ok" : "bad"}>{d.on ? "در منوی خرید" : "خاموش"}</Badge>}</div>
               </div>
             ))}
           </div>

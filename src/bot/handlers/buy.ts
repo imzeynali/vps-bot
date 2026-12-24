@@ -11,12 +11,9 @@ import { backKb } from "../keyboards";
 import { getSettings } from "@/lib/settings";
 import { codes, payerInfo, report, stamp } from "@/lib/adminGroup";
 import { dcFlag } from "../dcFlag";
-import { getDatacenter, isEnabled, isPurchasable } from "@/datacenters";
+import { MENU_DATACENTERS, getDatacenter, isEnabled, isPurchasable, isSoldOut } from "@/datacenters";
 import { KYC_DATACENTERS, canBuyKycServers } from "@/lib/identity";
 import { showKycStatus } from "./identity";
-
-/** ترتیب نمایش دیتاسنترها در منوی خرید (دیتاسنترهای دیگر فقط برای سرویس‌های موجود کار می‌کنند و در منو نیستند) */
-export const MENU_DATACENTERS = ["cgi", "upcloud", "xzone", "pishgaman", "respina", "fanava"];
 
 interface Loc {
   key: string;
@@ -57,6 +54,7 @@ export function registerBuy(bot: Bot<BotContext>) {
   bot.callbackQuery(/^dc:(\w+)$/, async (ctx) => {
     const dc = getDatacenter(ctx.match[1]);
     if (!dc || !(await isEnabled(dc.id))) return alert(ctx, "دیتاسنتر نامعتبر");
+    if (await isSoldOut(dc.id)) return alert(ctx, `دیتاسنتر ${dc.title} در حال حاضر ناموجود است.`);
     if (!(await isPurchasable(dc))) return alert(ctx, `دیتاسنتر ${dc.title} به‌زودی فعال می‌شود.`);
     // دیتاسنتر آماده: لوکیشن‌های همان دیتاسنتر ← همان جریان استاندارد (سیستم‌عامل ← پلن ← خرید)
     const locs = await query<Loc>("SELECT key, title, datacenter FROM locations WHERE active AND datacenter=$1 ORDER BY key", [dc.id]);

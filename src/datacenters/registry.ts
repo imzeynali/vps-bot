@@ -16,9 +16,16 @@ export const listDatacenters = (region?: Region) => [...providers.values()].filt
 export const isEnabled = (id: string) => getFlag(`dc_enabled:${id}`, true);
 export const setEnabled = (id: string, on: boolean) => setFlag(`dc_enabled:${id}`, on);
 
-/** قابل خرید = پیاده‌سازی شده + تنظیم‌شده + روشن */
+/** «ناموجود» (دستی از پنل ادمین): در منو قرمز دیده می‌شود ولی خرید ندارد. سرویس‌های موجود بدون تغییر می‌مانند. */
+export const isSoldOut = (id: string) => getFlag(`dc_soldout:${id}`, false);
+export const setSoldOut = (id: string, on: boolean) => setFlag(`dc_soldout:${id}`, on);
+
+/** ترتیب نمایش دیتاسنترها در منوی خرید (دیتاسنترهای دیگر فقط برای سرویس‌های موجود کار می‌کنند و در منو نیستند) */
+export const MENU_DATACENTERS = ["cgi", "upcloud", "xzone", "pishgaman", "respina", "fanava"];
+
+/** قابل خرید = پیاده‌سازی شده + تنظیم‌شده + روشن + موجود */
 export async function isPurchasable(p: DatacenterProvider): Promise<boolean> {
-  return p.implemented && p.isConfigured() && (await isEnabled(p.id));
+  return p.implemented && p.isConfigured() && (await isEnabled(p.id)) && !(await isSoldOut(p.id));
 }
 
 /** دیتاسنتر یک سرویس (سرویس‌های قدیمی بدون مقدار = virtualizor) */

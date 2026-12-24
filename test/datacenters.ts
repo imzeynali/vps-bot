@@ -23,7 +23,7 @@ async function main() {
   const t = (n: string, f: () => Promise<void>) => tests.push([n, f]);
 
   await query("TRUNCATE services, locations, os_templates RESTART IDENTITY CASCADE");
-  await query("DELETE FROM settings WHERE key LIKE 'flag:dc_enabled:%'");
+  await query("DELETE FROM settings WHERE key LIKE 'flag:dc_%'");
   await query("DELETE FROM plans");
   await query("INSERT INTO users (id, balance) VALUES (5, 10000000) ON CONFLICT (id) DO UPDATE SET balance=10000000");
   await query("INSERT INTO locations (key,title,serid,datacenter) VALUES ('ir1','ایران',0,'virtualizor'),('cg1','CGI-L',0,'cgi')");
@@ -88,6 +88,19 @@ async function main() {
     assert.ok("error" in r);
     await P.powerAction(irSid, "reboot"); // مدیریت سرویس موجود بدون تغییر
     await DC.setEnabled("virtualizor", true);
+  });
+
+  t("ناموجود: خرید رد می‌شود، پولی کسر نمی‌شود و سرویس موجود کار می‌کند", async () => {
+    await DC.setSoldOut("virtualizor", true);
+    assert.equal(await DC.isPurchasable(DC.getDatacenter("virtualizor")!), false);
+    const before = (await queryOne<{ balance: number }>("SELECT balance FROM users WHERE id=5"))!.balance;
+    const pid = (await queryOne<{ id: number }>("SELECT id FROM plans WHERE datacenter='virtualizor'"))!.id;
+    const r = await purchaseService({ userId: 5, planId: pid, locKey: "ir1", osKey: "u24", mode: "hourly" });
+    assert.ok("error" in r && r.error.includes("ناموجود"));
+    assert.equal((await queryOne<{ balance: number }>("SELECT balance FROM users WHERE id=5"))!.balance, before);
+    await P.powerAction(irSid, "reboot");
+    await DC.setSoldOut("virtualizor", false);
+    assert.equal(await DC.isPurchasable(DC.getDatacenter("virtualizor")!), true);
   });
 
   t("health: Virtualizor سالم، CGI در دست توسعه", async () => {

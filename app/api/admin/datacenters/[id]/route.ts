@@ -1,4 +1,4 @@
-import { getDatacenter, setEnabled } from "@/datacenters";
+import { getDatacenter, setEnabled, setSoldOut } from "@/datacenters";
 import { applyAndVerify, fieldsOf, refreshCatalog, validate } from "@/lib/apiAdmin";
 import { HttpError, audit } from "@/web/auth";
 import { adminApi } from "@/web/api";
@@ -6,8 +6,8 @@ import { adminApi } from "@/web/api";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** تست اتصال، بروزرسانی کاتالوگ، روشن/خاموش در منوی خرید و ویرایش فیلدهای API (مقدارها هرگز برگردانده نمی‌شوند) */
-export const POST = adminApi<{ action?: unknown; enabled?: unknown; field?: unknown; value?: unknown; force?: unknown }>(async ({ adminId, params, body }) => {
+/** تست اتصال، بروزرسانی کاتالوگ، روشن/خاموش و موجود/ناموجود در منوی خرید و ویرایش فیلدهای API (مقدارها هرگز برگردانده نمی‌شوند) */
+export const POST = adminApi<{ action?: unknown; enabled?: unknown; soldOut?: unknown; field?: unknown; value?: unknown; force?: unknown }>(async ({ adminId, params, body }) => {
   const id = params.id ?? "";
   const dc = getDatacenter(id);
   if (!dc) throw new HttpError(404, "دیتاسنتر پیدا نشد");
@@ -27,6 +27,12 @@ export const POST = adminApi<{ action?: unknown; enabled?: unknown; field?: unkn
       if (typeof body.enabled !== "boolean") throw new HttpError(400, "enabled نامعتبر");
       await setEnabled(id, body.enabled);
       await audit(adminId, "dc_toggle", id, { enabled: body.enabled });
+      return {};
+    }
+    case "stock": {
+      if (typeof body.soldOut !== "boolean") throw new HttpError(400, "soldOut نامعتبر");
+      await setSoldOut(id, body.soldOut);
+      await audit(adminId, "dc_stock", id, { soldOut: body.soldOut });
       return {};
     }
     case "set": {

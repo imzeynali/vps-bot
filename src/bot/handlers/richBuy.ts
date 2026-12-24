@@ -4,7 +4,7 @@ import type { BotContext } from "../context";
 import { getState, setState } from "@/core";
 import { dayCost } from "@/lib/purchase";
 import type { Plan } from "@/lib/types";
-import { getDatacenter, isEnabled, isPurchasable } from "@/datacenters";
+import { getDatacenter, isEnabled, isPurchasable, isSoldOut } from "@/datacenters";
 import { dcFlag } from "../dcFlag";
 import { alert, esc, fmt, uid } from "../helpers";
 import { btn, editRichAt, showRich, type Block } from "../rich";
@@ -131,6 +131,7 @@ export function registerRichBuy(bot: Bot<BotContext>, A: FlowAdapter) {
   bot.callbackQuery(A.entry, async (ctx) => {
     const dc = getDatacenter(A.id);
     if (!dc || !(await isEnabled(dc.id))) return alert(ctx, "دیتاسنتر نامعتبر");
+    if (await isSoldOut(dc.id)) return alert(ctx, `دیتاسنتر ${A.title} در حال حاضر ناموجود است.`);
     if (!(await isPurchasable(dc))) return alert(ctx, `دیتاسنتر ${A.title} به‌زودی فعال می‌شود.`);
     await A.prepare?.().catch((e) => console.error(`${A.id} prepare failed`, e));
     if (A.direct) {

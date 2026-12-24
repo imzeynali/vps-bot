@@ -1,4 +1,4 @@
-import { getDatacenter, isEnabled } from "@/datacenters";
+import { getDatacenter, isEnabled, isSoldOut } from "@/datacenters";
 import { getSettings } from "./settings";
 import { queryOne, withTx } from "./db";
 import { tagLedger } from "./ledger";
@@ -33,6 +33,7 @@ export async function purchaseService(i: {
   const minBal = (await getSettings()).minBalanceToBuy;
   const locDc = (await queryOne<{ datacenter: string }>("SELECT datacenter FROM locations WHERE key=$1", [i.locKey]))?.datacenter;
   const enabled = locDc ? await isEnabled(locDc) : false;
+  const soldOut = locDc ? await isSoldOut(locDc) : false;
   return withTx<PurchaseResult>(async (c) => {
     const p = (await c.query<Plan>("SELECT * FROM plans WHERE id=$1 AND active", [i.planId])).rows[0];
     const loc = (await c.query<{ key: string; title: string; datacenter: string; dc_ref: string | null }>("SELECT key, title, datacenter, dc_ref FROM locations WHERE key=$1 AND active", [i.locKey])).rows[0];
@@ -45,6 +46,7 @@ export async function purchaseService(i: {
     const dc = getDatacenter(loc.datacenter);
     if (!dc || !dc.implemented || !dc.isConfigured()) return { error: "❌ این دیتاسنتر هنوز فعال نشده است." };
     if (!enabled || dc.id !== locDc) return { error: "❌ خرید در این دیتاسنتر موقتاً غیرفعال است." };
+    if (soldOut) return { error: "❌ این دیتاسنتر در حال حاضر ناموجود است." };
     // دیتاسنترهای چندریجنی: لوکیشن باید به یک ریجن وصل باشد؛ شبکه‌ی انتخابی (اگر هست) فقط حروف/عدد/خط‌تیره
     if (dc.id !== "virtualizor" && !loc.dc_ref) return { error: "❌ این لوکیشن هنوز به دیتاسنتر وصل نشده است." };
     if (i.dcMeta?.network && !/^[\w-]{1,24}$/.test(i.dcMeta.network)) return { error: "❌ شبکه‌ی انتخابی نامعتبر است." };
