@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  CreditCard, Globe, LayoutDashboard, LogOut, Megaphone, Menu, Moon, ScrollText, Server, Settings, ShieldCheck, Sun, Tags, Users, X, type LucideIcon,
+  CreditCard, Globe, LayoutDashboard, LifeBuoy, LogOut, Megaphone, Menu, Moon, ScrollText, Server, Settings, ShieldCheck, Sun, Tags, Users, X, type LucideIcon,
 } from "lucide-react";
 import { Toaster, call, loadTg } from "./client";
 
@@ -13,6 +13,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
     { href: "/admin", label: "داشبورد", icon: LayoutDashboard },
     { href: "/admin/users", label: "کاربران", icon: Users },
     { href: "/admin/services", label: "سرویس‌ها", icon: Server },
+    { href: "/admin/tickets", label: "پشتیبانی", icon: LifeBuoy },
   ] },
   { title: "مالی و فروش", items: [
     { href: "/admin/payments", label: "پرداخت‌ها", icon: CreditCard },

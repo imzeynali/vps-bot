@@ -291,3 +291,26 @@ CREATE TABLE IF NOT EXISTS iran_traffic (
 );
 -- ترافیک تمام پلن‌های CGI نامحدود (-1)
 UPDATE plans SET dc_data = COALESCE(dc_data,'{}'::jsonb) || '{"traffic_gb":-1}'::jsonb WHERE datacenter='cgi';
+
+-- ── تیکت پشتیبانی ──
+CREATE TABLE IF NOT EXISTS tickets (
+    id         SERIAL PRIMARY KEY,
+    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    subject    TEXT NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','answered','closed')),
+    dept       TEXT NOT NULL DEFAULT 'فنی',
+    priority   TEXT NOT NULL DEFAULT 'متوسط',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS ticket_messages (
+    id         SERIAL PRIMARY KEY,
+    ticket_id  INT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    admin_id   BIGINT,                                  -- خالی = پیام کاربر
+    body       TEXT NOT NULL DEFAULT '',
+    photos     JSONB NOT NULL DEFAULT '[]'::jsonb,      -- file_id تلگرام
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_tickets_user   ON tickets(user_id);
+CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ticket_msgs    ON ticket_messages(ticket_id, id);

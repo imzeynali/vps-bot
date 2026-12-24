@@ -91,7 +91,7 @@ const isMethodMissing = (e: unknown) => e instanceof GrammyError && (e.error_cod
  * یک صفحه‌ی rich را نشان می‌دهد: در callback همان پیام را ویرایش می‌کند (اگر ممکن نبود پیام تازه می‌فرستد و قبلی را پاک می‌کند)،
  * وگرنه sendRichMessage. اگر rich رد شد، همان صفحه به شکل متن + کیبورد معمولی نمایش داده می‌شود.
  */
-export async function showRich(ctx: BotContext, blocks: Block[], opts: { kb?: InlineKeyboard; toast?: string; native?: boolean } = {}): Promise<void> {
+export async function showRich(ctx: BotContext, blocks: Block[], opts: { kb?: InlineKeyboard; toast?: string; native?: boolean } = {}): Promise<number | undefined> {
   if (opts.native) {
     // دکمه‌ها به‌صورت کیبورد inline رنگی (نه داخل متن rich)
     const sp = splitButtons(blocks, opts.kb);
@@ -109,22 +109,28 @@ export async function showRich(ctx: BotContext, blocks: Block[], opts: { kb?: In
       if (cq?.message) {
         try {
           await raw.editMessageText!({ chat_id: chatId, message_id: cq.message.message_id, rich_message, ...(reply_markup ? { reply_markup } : {}) });
-          return void (await answer());
+          await answer();
+          return cq.message.message_id;
         } catch (e) {
           if (isNotModified(e)) return void (await answer());
           // پیام قبلی rich نبود یا قابل تبدیل نیست ← پیام تازه
         }
       }
-      await raw.sendRichMessage!({ chat_id: chatId, rich_message, ...(reply_markup ? { reply_markup } : {}) });
+      const sent = (await raw.sendRichMessage!({ chat_id: chatId, rich_message, ...(reply_markup ? { reply_markup } : {}) })) as { message_id?: number };
       if (cq?.message) ctx.api.deleteMessage(chatId, cq.message.message_id).catch(() => {});
-      return void (await answer());
+      await answer();
+      return sent.message_id;
     } catch (e) {
       if (isMethodMissing(e)) markDown();
       console.error("rich message failed, using fallback:", errText(e));
     }
   }
   const f = toFallback(blocks, opts.kb);
-  await show(ctx, f.text, f.kb, opts.toast);
+  if (cq) {
+    await show(ctx, f.text, f.kb, opts.toast);
+    return cq.message?.message_id;
+  }
+  return (await ctx.reply(f.text, { parse_mode: "HTML", reply_markup: f.kb })).message_id;
 }
 
 /** صفحه‌ی rich را روی پیام مشخصی (غیر از callback فعلی) می‌نویسد؛ اگر نشد، پیام تازه می‌فرستد */
@@ -147,5 +153,11 @@ export async function editRichAt(ctx: BotContext, chatId: number, messageId: num
     }
   }
   const f = toFallback(blocks, kb);
+  try {
+    await ctx.api.editMessageText(chatId, messageId, f.text, { parse_mode: "HTML", reply_markup: f.kb });
+    return;
+  } catch (e) {
+    if (isNotModified(e)) return;
+  }
   await ctx.api.sendMessage(chatId, f.text, { parse_mode: "HTML", reply_markup: f.kb });
 }

@@ -30,10 +30,7 @@ export function registerWallet(bot: Bot<BotContext>) {
     );
   });
 
-  // ── پشتیبانی / قوانین ─────────────────────────────────────
-  bot.callbackQuery("support", (ctx) =>
-    (async () => show(ctx, `🆘 برای ارتباط با پشتیبانی پیام دهید:\n${esc((await getSettings()).support)}`, backKb([["📝 ارسال گزارش به پشتیبانی", "urep"]])))(),
-  );
+  // ── قوانین ─────────────────────────────────────
   bot.callbackQuery("terms", (ctx) => show(ctx, TERMS, backKb()));
 
   // ── درآمدزایی ─────────────────────────────────────────────

@@ -24,6 +24,7 @@ import { registerAdminGroup } from "./handlers/adminGroup";
 import { registerAdminDatacenters } from "./handlers/adminDatacenters";
 import { registerAdminApi } from "./handlers/adminApi";
 import { registerAdminBandwidth } from "./handlers/adminBandwidth";
+import { registerTickets } from "./handlers/tickets";
 import { registerUserReport } from "./handlers/userReport";
 
 const g = globalThis as unknown as { __bot?: Bot<BotContext> };
@@ -67,6 +68,7 @@ function createBot(): Bot<BotContext> {
   registerAdminDatacenters(bot); // مدیریت دیتاسنترها (قبل از فالبک adm:*)
   registerAdminGroup(bot); // گروه مدیریتی (قبل از فالبک adm:*)
   registerUserReport(bot); // گزارش کاربران ← تاپیک پیگیری
+  registerTickets(bot); // تیکت پشتیبانی
   registerAdminPanel(bot); // باید قبل از registerWallet باشد (پیام همگانی)
   registerBuyCgi(bot); // جریان اختصاصی CGI (باید قبل از buy باشد تا dc:cgi را بگیرد)
   registerBuyUpcloud(bot); // جریان اختصاصی UpCloud (dc:upcloud)
