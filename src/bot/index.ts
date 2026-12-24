@@ -20,7 +20,6 @@ import { registerAdminVirt } from "./handlers/adminVirt";
 import { registerAdminCatalog } from "./handlers/adminCatalog";
 import { registerAdminPanel } from "./handlers/adminPanel";
 import { registerAdminMiniApp } from "./adminMiniApp";
-import { registerCgiTraffic } from "./handlers/cgiTraffic";
 import { registerAdminGroup } from "./handlers/adminGroup";
 import { registerAdminDatacenters } from "./handlers/adminDatacenters";
 import { registerAdminApi } from "./handlers/adminApi";
@@ -74,7 +73,6 @@ function createBot(): Bot<BotContext> {
   registerBuyXzone(bot); // جریان اختصاصی X-ZoneServers (dc:xzone)
   registerBuyIran(bot); // Pishgaman / Respina / Fanava (dc:pishgaman, dc:respina, dc:fanava)
   registerBuy(bot);
-  registerCgiTraffic(bot);
   registerServices(bot);
   registerInvoices(bot); // «کیف پول من» و صورت‌حساب‌ها
   registerWallet(bot); // شامل message:text و message:photo؛ آخر ثبت شود

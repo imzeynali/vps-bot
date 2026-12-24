@@ -9,7 +9,7 @@ import type { ServiceRow } from "@/lib/types";
 import { alert, esc, fmt, show, specText, uid } from "../helpers";
 import { backKb } from "../keyboards";
 import { btn, showRich, type Block, type Style } from "../rich";
-import { pollService, usageText } from "@/lib/cgiTraffic";
+import { IRAN_FREE_GB, isIranDc, pollIranService, type IranTraffic } from "@/lib/iranTraffic";
 import { getDatacenter } from "@/datacenters";
 import { ensureLabel, svcLabel } from "@/lib/svcName";
 
@@ -54,6 +54,21 @@ function monthlyText(s: ServiceRow) {
   return t;
 }
 
+/** ردیف‌های ترافیک جدول مدیریت سرور ایران */
+function trafficRows(t: IranTraffic | null): string[][] {
+  if (!t) return [["📊 مصرف ترافیک", "نامشخص"]];
+  const extra = Math.max(t.usedGb - IRAN_FREE_GB, 0);
+  const pct = Math.min(100, Math.round((t.usedGb / IRAN_FREE_GB) * 100));
+  const bar = "▰".repeat(Math.round(pct / 10)) + "▱".repeat(10 - Math.round(pct / 10));
+  return [
+    ["📊 مصرف ترافیک", `${t.usedGb.toFixed(2)} GB${t.stale ? " (قدیمی)" : ""}`],
+    ["🎁 ترافیک هدیه", `${Math.min(t.usedGb, IRAN_FREE_GB).toFixed(2)} از ${IRAN_FREE_GB} GB ${bar}`],
+    ["➕ ترافیک اضافه", `${extra.toFixed(2)} GB`],
+    ["🏷 بهای هر گیگ اضافه", `${fmt(t.price)} تومان`],
+    ["💳 هزینه‌ی ترافیک تاکنون", `${fmt(t.paid)} تومان`],
+  ];
+}
+
 function serviceText(s: ServiceRow) {
   return (
     `🖥 <b>سرور ${s.dc_meta?.label ? esc(s.dc_meta.label) : "#" + s.id}</b> — ${esc(s.plan_name)}\n` +
@@ -69,9 +84,9 @@ function serviceText(s: ServiceRow) {
 }
 
 
-// ───────── CGI / UpCloud / X-Zone: صفحه‌های rich (sendRichMessage) ─────────
-// هر سه یک قالب مدیریت دارند؛ فقط CGI ترافیک محدود دارد (مصرف + خرید ترافیک). UpCloud و X-Zone نامحدودند و مصرف ترافیکشان نشان داده نمی‌شود.
-const RICH_PREFIX: Record<string, string> = { cgi: "cgi", upcloud: "up", xzone: "xz" }; // پیشوند نام یکتای سرور
+// ───────── CGI / UpCloud / X-Zone / ایران: صفحه‌های rich (sendRichMessage) ─────────
+// همه یک قالب مدیریت دارند. CGI، UpCloud و X-Zone نامحدودند و ترافیکشان نشان داده نمی‌شود؛ سرورهای ایران مصرف و هزینه‌ی ترافیک دارند.
+const RICH_PREFIX: Record<string, string> = { cgi: "cgi", upcloud: "up", xzone: "xz", virtualizor: "ir", pishgaman: "pg", respina: "rs", fanava: "fn" }; // پیشوند نام یکتای سرور
 const isRich = (dc: string | null | undefined) => !!dc && dc in RICH_PREFIX;
 const cgiState = (r: { status: string; power: string }) => (r.status === "provisioning" ? "در انتظار" : r.power === "on" ? "روشن" : "خاموش");
 const cgiStyle = (r: { status: string; power: string }): Style => (r.status === "provisioning" ? "primary" : r.power === "on" ? "success" : "danger");
@@ -95,24 +110,25 @@ async function showCgiService(ctx: BotContext, s: ServiceRow & { external_id?: s
   const dc = s.datacenter ?? "cgi";
   const name = await ensureLabel(s, RICH_PREFIX[dc] ?? "cgi");
   const meta = (s.dc_meta ?? {}) as { region?: string };
-  const limited = dc === "cgi"; // فقط CGI ترافیک محدود دارد
-  const tr = limited ? await pollService(s.id).catch(() => null) : null; // مصرف ترافیک از CGI (حداکثر هر ۶۰ ثانیه)
+  const iran = isIranDc(dc);
+  const tr = iran ? await pollIranService(ctx.api, s.id).catch(() => null) : null; // مصرف ترافیک از پنل (حداکثر هر ۶۰ ثانیه)
+  if (tr?.suspended) return alert(ctx, "این سرور به دلیل کمبود موجودی برای هزینه‌ی ترافیک متوقف شد.");
   const billing = s.billing_mode === "monthly" ? `ماهانه (${fmt(s.monthly_price ?? 0)} تومان/ماه)` : `ساعتی (${fmt(s.hourly_price)} تومان/ساعت)`;
   const blocks: Block[] = [
     { t: "h", text: `🖥 مدیریت سرور — ${name}` },
     {
       t: "table", kv: true,
       rows: [
-        ["🆔 شناسه", s.external_id ?? "—"],
+        ["🆔 شناسه", s.external_id ?? (s as { vps_id?: number }).vps_id?.toString() ?? "—"],
         ["📡 وضعیت", s.power === "on" ? "روشن" : "خاموش"],
         ["🏢 دیتاسنتر", getDatacenter(dc)?.title ?? "CGI"],
-        ["🌍 لوکیشن", `${s.location ?? "—"}${meta.region ? ` (${meta.region})` : ""}`],
+        ["🌍 لوکیشن", `${s.location ?? "—"}${meta.region && !iran ? ` (${meta.region})` : ""}`],
         ["🧩 پلن", `${s.plan_name} (${s.cpu}-${s.ram_gb})`],
         ["🐧 سیستم‌عامل", s.os ?? "—"],
         ["🌐 آی‌پی (IP)", s.ip ?? "—"],
         ["👤 نام کاربری", s.login_user ?? "—"],
         ["🔐 رمز عبور", s.login_pass ?? "—"],
-        ...(limited ? [["📊 مصرف ترافیک", tr ? `${usageText(tr)}${tr.stale ? " (قدیمی)" : ""}` : "نامشخص"]] : []),
+        ...(iran ? trafficRows(tr) : []),
         ["⏱ نوع محاسبه", billing],
       ],
     },
@@ -120,7 +136,6 @@ async function showCgiService(ctx: BotContext, s: ServiceRow & { external_id?: s
     // ردیف ۱: خاموش/روشن + ریبوت — ردیف ۲: ریبیلد — (اختیاری) گزارش مشکل — آخر: حذف + بازگشت
     { t: "btns", btns: [s.power === "on" ? btn("⏹ خاموش", `pw:${s.id}:off`, "danger") : btn("▶️ روشن", `pw:${s.id}:on`, "success"), btn("🔄 ریبوت", `pw:${s.id}:reboot`, "primary")] },
     ...(dc === "upcloud" ? [] : ([{ t: "btns", btns: [btn("♻️ ریبیلد", `rb:${s.id}`, "danger")] }] as Block[])), // UpCloud نصب مجدد OS ندارد
-    ...(limited ? ([{ t: "btns", btns: [btn("📊 خرید ترافیک", `ctr:m:${s.id}`, "success")] }] as Block[]) : []),
     ...(s.billing_mode === "monthly" && s.trial && !s.trial_issue ? ([{ t: "btns", btns: [btn("⚠️ گزارش مشکل (دوره تست)", `svcprob:${s.id}`)] }] as Block[]) : []),
     { t: "btns", btns: [btn("🗑 حذف سرور", `del:${s.id}`, "danger"), btn("➡️ سرورهای من", "services")] },
   ];
@@ -164,7 +179,7 @@ export function registerServices(bot: Bot<BotContext>) {
       );
     }
 
-    // اگر کاربر سرور CGI/UpCloud/X-Zone دارد: همیشه لیست rich (جدول + دکمه‌های رنگی)
+    // اگر کاربر سرور CGI/UpCloud/X-Zone/ایران دارد: همیشه لیست rich (جدول + دکمه‌های رنگی)
     if (rows.some((r) => isRich(r.datacenter))) return showCgiList(ctx, rows);
 
     // فقط یک سرور فعال: مستقیم مشخصات و دکمه‌های مدیریت
@@ -200,6 +215,9 @@ export function registerServices(bot: Bot<BotContext>) {
     }
     await showService(ctx, id, "✅ با دیتاسنتر هماهنگ شد");
   });
+
+  // دکمه‌های «خرید ترافیک» در پیام‌های قدیمی
+  bot.callbackQuery(/^ctr:/, (ctx) => alert(ctx, "ترافیک سرورهای CGI نامحدود شده و نیازی به خرید ترافیک نیست."));
 
   bot.callbackQuery("svcwait", (ctx) => alert(ctx, "⏳ این سرور در حال ساخت است؛ به‌محض آماده شدن پیام می‌گیرید."));
 

@@ -12,8 +12,6 @@ async function main() {
   const force = process.argv.includes("--force-prices"); // قیمت پلن‌های burstable را به جدول پیش‌فرض برمی‌گرداند
   const r = await seedCatalog(undefined, { force });
   console.log(`✅ پلن‌ها: ${r.plans.created} جدید | ${r.plans.activated} فعال/قیمت‌دار شد | ${r.plans.renamed} به نام تبدیل شد`);
-  console.log(`✅ ترافیک پلن‌ها: ${r.traffic.found} از ${r.traffic.total} پلن از extra_specs فلور خوانده شد`);
-  if (r.traffic.found === 0) console.log(`⚠️ ترافیکی در extra_specs پیدا نشد (کلیدهای موجود: ${r.traffic.keys.join(", ") || "هیچ"}) — این خط را برای تنظیم نگاشت بفرستید`);
   console.log(`✅ سیستم‌عامل‌ها: ${r.os.upserted} مورد | ${r.os.disabled} غیرفعال شد`);
   console.log(`✅ لوکیشن‌های فعال: ${r.locations.active.join("، ") || "—"}`);
   if (r.locations.inactive.length) console.log(`⚠️ بدون ریجن (غیرفعال): ${r.locations.inactive.join("، ")} ← CGI_REGION_MAP را کامل کنید`);

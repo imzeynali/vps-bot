@@ -50,7 +50,7 @@ export async function startMock(): Promise<Mock> {
         case "addvs": {
           if (!/^tetaclouduser\d+@mizban\.com$/.test(body.user_email ?? "") || !body.user_pass || !body.rootpass || !body.hostname) return send({ error: { user: "bad params" } });
           const id = nextId++;
-          vps.set(id, { vpsid: String(id), hostname: body.hostname, serid: body.serid, osid: body.osid, ram: body.ram, cores: body.cores, space: body.space, ips: { 1: `10.0.0.${nextIp++}` }, state: "on" });
+          vps.set(id, { vpsid: String(id), hostname: body.hostname, serid: body.serid, osid: body.osid, ram: body.ram, cores: body.cores, space: body.space, used_bandwidth: "0.00", ips: { 1: `10.0.0.${nextIp++}` }, state: "on" });
           return send({ title: "Add Virtual Server", done: { msg: "VPS created", vpsid: id }, vpsinfo: { vpsid: id } });
         }
         case "vs": {

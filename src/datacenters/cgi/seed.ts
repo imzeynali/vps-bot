@@ -1,5 +1,4 @@
 import { config, query, queryOne } from "@/core";
-import { TRAFFIC_GB_BY_SPEC, specKey } from "./tiers";
 import { call } from "./http";
 import { COUNTRIES, EXCLUDE_RE, LEGACY_CODES, buildTitles, ccOfCode, familyOfImage, osKeyOf, prettyImage, splitMapValue } from "./geo";
 
@@ -53,29 +52,8 @@ export function parseRegionMap(s: string | undefined): Record<string, string> {
   return out;
 }
 
-/**
- * ترافیک (گیگابایت) از extra_specs فلور OpenStack: کلیدی که «traffic» یا «transfer» دارد؛ مقدار عدد با واحد اختیاری (GB/TB/MB).
- * بدون واحد: اگر کلید شامل tb/mb باشد همان، وگرنه گیگابایت. «unlimited» ← -1. پیدا نشد ← null (حدس نمی‌زنیم).
- */
-export function trafficFromSpecs(specs: Record<string, unknown> | null | undefined): number | null {
-  for (const [k, raw] of Object.entries(specs ?? {})) {
-    if (!/traffic|transfer/i.test(k)) continue;
-    const v = String(raw).trim();
-    if (/^(unlimited|inf|infinite|نامحدود)/i.test(v)) return -1;
-    const m = /^([\d.]+)\s*(tb|tib|t|gb|gib|g|mb|mib|m)?$/i.exec(v);
-    if (!m) continue;
-    const n = Number(m[1]);
-    const unit = (m[2] ?? (/tb/i.test(k) ? "tb" : /mb/i.test(k) ? "mb" : "gb")).toLowerCase();
-    const gb = unit.startsWith("t") ? n * 1024 : unit.startsWith("m") ? n / 1024 : n;
-    if (Number.isFinite(gb) && gb > 0) return Math.round(gb);
-  }
-  return null;
-}
-
 export interface SeedResult {
   plans: { created: number; activated: number; renamed: number };
-  /** ترافیک پلن‌ها از extra_specs فلور CGI: تعداد پلنِ دارای ترافیک و نمونه‌ی کلیدهای extra_specs (برای عیب‌یابی) */
-  traffic: { found: number; total: number; keys: string[] };
   os: { upserted: number; disabled: number };
   locations: { active: string[]; inactive: string[] };
 }
@@ -97,16 +75,6 @@ export async function seedCatalog(regionMap: Record<string, string> = parseRegio
     .map((f) => ({ id: f.id, name: f.name, vcpus: f.vcpus, ram: f.ram, disk: f.disk }))
     .sort((a, b) => a.ram - b.ram || a.vcpus - b.vcpus);
 
-  // ترافیک هر فلور از extra_specs (inline در /flavors/detail با میکروورژن جدید، وگرنه درخواست جداگانه‌ی هر فلور)
-  const specsOf = new Map<string, Record<string, unknown>>();
-  for (const f of fl) {
-    let sp = f.extra_specs as Record<string, unknown> | undefined;
-    if (!sp) sp = (await call<{ extra_specs?: Record<string, unknown> }>("compute", "GET", `/flavors/${f.id}/os-extra_specs`).catch(() => null))?.json.extra_specs;
-    if (sp) specsOf.set(f.name, sp);
-  }
-  const specKeys = [...new Set([...specsOf.values()].flatMap((x) => Object.keys(x)))].sort();
-  let trafficFound = 0;
-
   let created = 0, activated = 0, renamed = 0;
   for (const f of flavors) {
     // ردیف‌های قدیمی که با شناسه (UUID) ساخته شده بودند ← تبدیل به نام
@@ -122,12 +90,8 @@ export async function seedCatalog(regionMap: Record<string, string> = parseRegio
       ))!;
       created++;
     }
-    // ترافیک: جدول ثابت مشخصات (tiers.ts) اولویت دارد، وگرنه extra_specs فلور
-    const tr = TRAFFIC_GB_BY_SPEC[specKey(f.vcpus, Math.max(1, Math.round(f.ram / 1024)), f.disk)] ?? trafficFromSpecs(specsOf.get(f.name));
-    if (tr !== null) {
-      trafficFound++;
-      await query("UPDATE plans SET dc_data = COALESCE(dc_data,'{}'::jsonb) || jsonb_build_object('traffic_gb', $2::int) WHERE id=$1", [plan.id, tr]);
-    }
+    // ترافیک تمام پلن‌های CGI نامحدود است (-1)
+    await query("UPDATE plans SET dc_data = COALESCE(dc_data,'{}'::jsonb) || '{\"traffic_gb\":-1}'::jsonb WHERE id=$1", [plan.id]);
     const monthly = burstMonthly(f);
     if (monthly) {
       const hourly = Math.round(monthly / 720);
@@ -187,5 +151,5 @@ export async function seedCatalog(regionMap: Record<string, string> = parseRegio
   await query("UPDATE locations SET active=FALSE WHERE datacenter='cgi' AND key='cgi1'"); // لوکیشن عمومی نسخه‌ی قبل
   await query("INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value", [SIG_KEY, sig]);
   void config; void COUNTRIES;
-  return { plans: { created, activated, renamed }, traffic: { found: trafficFound, total: flavors.length, keys: specKeys.slice(0, 30) }, os: { upserted, disabled }, locations: { active, inactive } };
+  return { plans: { created, activated, renamed }, os: { upserted, disabled }, locations: { active, inactive } };
 }

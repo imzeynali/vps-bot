@@ -5,7 +5,7 @@ import { powerAction } from "./provider";
 import { recoverStuck } from "./provisioning";
 import { codes, esc, payerInfo, report, reportError, stamp } from "./adminGroup";
 import { maybeSendServerReport } from "./serverReport";
-import { pollAllTraffic } from "./cgiTraffic";
+import { pollAllIranTraffic } from "./iranTraffic";
 import { tagLedger } from "./ledger";
 
 const n = (x: number) => x.toLocaleString("en-US");
@@ -144,7 +144,7 @@ async function billingRun(api: Api): Promise<BillingSummary> {
   await recoverStuck(api).catch((e) => console.error("recoverStuck error", e));
   await warnUpcoming(api).catch((e) => console.error("warnUpcoming error", e));
   await maybeSendServerReport(api).catch((e) => console.error("server report error", e));
-  await pollAllTraffic(api).catch((e) => console.error("traffic poll error", e)); // مصرف ترافیک CGI + هشدار ۸۰٪/۱۰۰٪
+  await pollAllIranTraffic(api).catch((e) => console.error("traffic poll error", e)); // ترافیک سرورهای ایران: قرائت + کسر بعد از ۱۰ گیگ هدیه
 
   const due = await query<{ id: number; mode: string }>(
     `SELECT id, billing_mode AS mode FROM services

@@ -5,9 +5,7 @@ import { cgiCatalog } from "@/datacenters/cgi";
 import { stockChecker } from "@/datacenters/cgi/stock";
 import { COUNTRY_ORDER, FAMILIES, OTHER_FAMILY, ccOfKey, familyOfImage, metaOf, prettyImage } from "@/datacenters/cgi/geo";
 import { fmt } from "../helpers";
-import { trafficPricePerTb } from "@/lib/cgiTraffic";
-import { TRAFFIC_GB_BY_SPEC, specKey } from "@/datacenters/cgi/tiers";
-import { registerRichBuy, trafLabel, type FlowAdapter, type FlowLoc, type FlowOs, type FlowPlan } from "./richBuy";
+import { registerRichBuy, TRAF_UNLIM, type FlowAdapter, type FlowLoc, type FlowOs, type FlowPlan } from "./richBuy";
 
 /**
  * جریان خرید CGI (آداپتور جریان مشترک Rich در richBuy.ts):
@@ -24,11 +22,6 @@ const PLAN_SQL = `SELECT p.*, b.hourly_price AS t_hourly, b.monthly_price AS t_m
     FROM plans p JOIN bandwidth_prices b ON b.plan_id = p.id AND b.mbps = $1 AND b.active
    WHERE p.datacenter='cgi' AND p.active AND p.dc_ref IS NOT NULL AND b.hourly_price > 0`;
 
-/** ترافیک پلن (GB) از plans.dc_data.traffic_gb که seed از extra_specs فلور CGI می‌خواند؛ -1 = نامحدود؛ ثبت‌نشده = null */
-const trafficOf = (p: FlowPlan): number | null => {
-  const t = (p as unknown as { dc_data?: { traffic_gb?: number } | null }).dc_data?.traffic_gb;
-  return typeof t === "number" ? t : null;
-};
 const monthlyOf = (p: FlowPlan) => p.monthly ?? Math.round(p.hourly * 720);
 
 const adapter: FlowAdapter = {
@@ -43,13 +36,14 @@ const adapter: FlowAdapter = {
   countryOrder: COUNTRY_ORDER,
   country: (cc) => metaOf(cc),
   allFilters: true, // فیلتر «همه» + 🔘
-  trafficOf, // فیلتر «میزان ترافیک»
+  trafficOf: () => -1, // ترافیک همه‌ی پلن‌ها نامحدود است
+  defaultTraf: TRAF_UNLIM,
   table: {
     head: ["قیمت ماهانه", "رم", "هسته", "هارد", "ترافیک"], // مثل نمونه‌ی Hetzner: ترافیک سمت راست، قیمت سمت چپ
-    cells: (p) => [`${fmt(monthlyOf(p))} ت`, `${p.ram_gb}GB`, `${p.cpu} هسته`, `${p.disk_gb}GB SSD`, trafficOf(p) === null ? "—" : trafLabel(trafficOf(p)!)],
+    cells: (p) => [`${fmt(monthlyOf(p))} ت`, `${p.ram_gb}GB`, `${p.cpu} هسته`, `${p.disk_gb}GB SSD`, "نامحدود"],
     buyLabel: (p) => `🛒 خرید پلن ${p.cpu}C - ${p.ram_gb}GB (${fmt(monthlyOf(p))} ت)`,
   },
-  footer: async () => `💡 <i>برای خرید هر سرور، روی دکمه خرید در جدول کلیک کنید.</i><br>📊 بهای میزان ترافیک اضافه به ازای هر ترا ${fmt(await trafficPricePerTb())} تومان می‌باشد.`,
+  footer: () => "💡 <i>برای خرید هر سرور، روی دکمه خرید در جدول کلیک کنید.</i><br>📊 ترافیک این سرورها نامحدود است.",
   purchaseMeta: (label) => ({ bandwidth: mbps(), label }), // شبکه: هر رنج دارای آی‌پی آزاد (خودکار)؛ قیمت از ردیف پهنای باند
 
   async locations() {
@@ -66,12 +60,7 @@ const adapter: FlowAdapter = {
     const plans = await query<Row>(`${PLAN_SQL} ORDER BY p.ram_mb, p.cpu, p.id`, [mbps()]);
     const inStock = await stockChecker();
     const ok = await Promise.all(plans.map(async (p) => inStock(loc.dc_ref, p.dc_ref!) && (await cgiCatalog.hasFlavor(loc.dc_ref, p.dc_ref!))));
-    // ترافیک: plans.dc_data.traffic_gb (seed) ← جدول مشخصات (tiers.ts) تا قبل از اجرای seed
-    return plans.filter((_, i) => ok[i]).map((p) => {
-      const dcData = (p as unknown as { dc_data?: { traffic_gb?: number } | null }).dc_data ?? {};
-      const traffic = dcData.traffic_gb ?? TRAFFIC_GB_BY_SPEC[specKey(p.cpu, p.ram_gb, p.disk_gb)];
-      return { ...toPlan(p), dc_data: { ...dcData, ...(traffic !== undefined ? { traffic_gb: traffic } : {}) } } as FlowPlan;
-    });
+    return plans.filter((_, i) => ok[i]).map(toPlan);
   },
   async plan(id, loc) {
     const p = await queryOne<Row>(`${PLAN_SQL} AND p.id=$2`, [mbps(), id]);

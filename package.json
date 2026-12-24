@@ -43,12 +43,12 @@
     "test:xzone": "tsx test/xzone-http.ts",
     "test:apiadmin": "tsx test/api-admin.ts",
     "test:miniapp": "tsx test/miniapp-auth.ts",
-    "test:cgitraffic": "tsx test/cgi-traffic.ts",
-    "cgi:traffic-probe": "tsx scripts/cgi-traffic-probe.ts",
+    "test:irantraffic": "tsx --env-file=.env.local test/iran-traffic.ts",
+    "iran:traffic-probe": "tsx --env-file=.env.local scripts/iran-traffic-probe.ts",
     "test:rich": "tsx test/rich.ts",
     "test:wallet": "tsx --env-file=.env.local test/wallet.ts",
     "test:cgi": "tsx --env-file=.env.local test/cgi.ts",
-    "test": "npm run test:virt && npm run test:admin && npm run test:dc && npm run test:cgi && npm run test:cgimenu && npm run test:upcloudmenu && npm run test:xzonemenu && npm run test:h3chttp && npm run test:virtua && npm run test:upcloud && npm run test:xzone && npm run test:apiadmin && npm run test:rich && npm run test:wallet && npm run test:identity"
+    "test": "npm run test:virt && npm run test:admin && npm run test:dc && npm run test:cgi && npm run test:cgimenu && npm run test:upcloudmenu && npm run test:xzonemenu && npm run test:h3chttp && npm run test:virtua && npm run test:upcloud && npm run test:xzone && npm run test:apiadmin && npm run test:rich && npm run test:wallet && npm run test:identity && npm run test:irantraffic"
   },
   "dependencies": {
     "grammy": "^1.30.0",

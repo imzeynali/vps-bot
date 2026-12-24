@@ -1,8 +1,8 @@
-/** تست هم‌زمانی: قفل‌شدن استخر اتصال، خرید ترافیک در مرز دوره */
+/** تست هم‌زمانی: قفل‌شدن استخر اتصال، کسر ترافیک ایران */
 import assert from "node:assert/strict";
 import { query, pool } from "@/core";
 import { approvePaymentTx } from "@/lib/payments";
-import { buyTraffic } from "@/lib/cgiTraffic";
+import { applyIranReading } from "@/lib/iranTraffic";
 
 const timeout = <T>(p: Promise<T>, ms: number, name: string) =>
   Promise.race([p, new Promise<never>((_, j) => setTimeout(() => j(new Error(`TIMEOUT ${name}`)), ms))]);
@@ -18,15 +18,14 @@ async function main() {
   await timeout(Promise.all(ids.map((i) => approvePaymentTx(i))), 15000, "60 concurrent approvals (pool deadlock)");
   console.log(`✔ 60 تأیید هم‌زمان در ${Date.now() - t0}ms`);
 
-  // خرید ترافیک وقتی دوره‌ی ۳۰ روزه تمام شده ولی هنوز poll نشده
-  await query("UPDATE users SET balance = 100000000 WHERE id=100");
-  const plan = (await query<{ id: number }>("INSERT INTO plans (name,cpu,ram_gb,disk_gb,hourly_price,datacenter) VALUES ('p',1,1,10,1,'cgi') RETURNING id"))[0]!.id;
-  const sid = (await query<{ id: number }>("INSERT INTO services (user_id,plan_id,hourly_price,datacenter) VALUES (100,$1,1,'cgi') RETURNING id", [plan]))[0]!.id;
-  await query("INSERT INTO traffic_usage (service_id, period_start, used_bytes, base_gb) VALUES ($1, now() - interval '31 days', 999, 10)", [sid]);
-  assert.ok((await buyTraffic(100, sid, 2)).ok);
-  const r = (await query<{ extra_gb: number; fresh: boolean }>("SELECT extra_gb, period_start > now() - interval '30 days' AS fresh FROM traffic_usage WHERE service_id=$1", [sid]))[0]!;
-  assert.ok(r.fresh && r.extra_gb === 1024, `ترافیک خریداری‌شده در دوره‌ی منقضی ثبت شد: ${JSON.stringify(r)}`);
-  console.log("✔ ترافیک خریداری‌شده در دوره‌ی جدید ثبت می‌شود");
+  // قرائت‌های هم‌زمان ترافیک ایران: هر گیگ فقط یک بار کسر می‌شود
+  await query("UPDATE users SET balance = 100000 WHERE id=100");
+  const plan = (await query<{ id: number }>("INSERT INTO plans (name,cpu,ram_gb,disk_gb,hourly_price,datacenter) VALUES ('p',1,1,10,1,'respina') RETURNING id"))[0]!.id;
+  const sid = (await query<{ id: number }>("INSERT INTO services (user_id,plan_id,hourly_price,datacenter) VALUES (100,$1,1,'respina') RETURNING id", [plan]))[0]!.id;
+  const at = new Date();
+  await timeout(Promise.all(Array.from({ length: 30 }, () => applyIranReading(null, sid, 15, at))), 15000, "30 concurrent traffic readings");
+  assert.equal(Number((await query<{ balance: number }>("SELECT balance FROM users WHERE id=100"))[0]!.balance), 100000 - 5 * 1200);
+  console.log("✔ ترافیک هم‌زمان فقط یک بار کسر می‌شود");
   await pool.end();
 }
 main().catch((e) => { console.error(e.message); process.exit(1); });

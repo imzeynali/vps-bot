@@ -19,7 +19,7 @@ const GROUPED = `
     FROM balance_ledger
    WHERE user_id = $1 AND created_at >= now() - make_interval(days => $2::int)
    GROUP BY kind, ref_id,
-            CASE WHEN kind = 'hourly' THEN (created_at AT TIME ZONE 'Asia/Tehran')::date::text ELSE id::text END`;
+            CASE WHEN kind IN ('hourly','traffic') THEN (created_at AT TIME ZONE 'Asia/Tehran')::date::text ELSE id::text END`;
 
 export async function invoicePage(userId: number, days: number, page: number) {
   const sum = (await queryOne<{ total: number; income: number; spent: number }>(

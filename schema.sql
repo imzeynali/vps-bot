@@ -278,3 +278,16 @@ CREATE TABLE IF NOT EXISTS user_identity (
     attempts      INT NOT NULL DEFAULT 0,               -- تعداد استعلام در پنجره‌ی ۲۴ ساعته
     window_start  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- ── ترافیک سرورهای ایران: ۱۰ گیگ هدیه، بعد از آن کسر خودکار به ازای هر گیگ ──
+CREATE TABLE IF NOT EXISTS iran_traffic (
+    service_id   INT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
+    used_gb      NUMERIC(14,3) NOT NULL DEFAULT 0,   -- مصرف کل سرور از ابتدا
+    last_counter NUMERIC(14,3),                      -- آخرین used_bandwidth پنل
+    last_read_at TIMESTAMPTZ,
+    last_try_at  TIMESTAMPTZ,
+    billed_gb    INT NOT NULL DEFAULT 0,             -- گیگ‌های کسرشده (بعد از هدیه)
+    paid         BIGINT NOT NULL DEFAULT 0           -- جمع مبلغ کسرشده (تومان)
+);
+-- ترافیک تمام پلن‌های CGI نامحدود (-1)
+UPDATE plans SET dc_data = COALESCE(dc_data,'{}'::jsonb) || '{"traffic_gb":-1}'::jsonb WHERE datacenter='cgi';

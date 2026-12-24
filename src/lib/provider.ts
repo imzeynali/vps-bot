@@ -4,6 +4,7 @@
  * خطای هر دیتاسنتر با شناسه‌ی همان دیتاسنتر علامت‌گذاری می‌شود (برای گزارش دقیق) و به بقیه سرایت نمی‌کند.
  */
 import { NotReadyError, genPassword, tagDatacenter } from "@/core";
+import { pollIranService } from "./iranTraffic";
 import { datacenterIdOfService, getDatacenter } from "@/datacenters";
 import type { DatacenterProvider, PowerAction, ProvisionResult } from "@/datacenters";
 
@@ -43,5 +44,9 @@ export async function isDefinitiveFailure(serviceId: number, e: unknown): Promis
 }
 export const removeOrphan = (serviceId: number, res: ProvisionResult) => run(serviceId, (p) => p.removeOrphan(res));
 export const findExisting = (serviceId: number) => run(serviceId, (p) => p.findExisting(serviceId));
-export const deleteServer = (serviceId: number) => run(serviceId, (p) => p.remove(serviceId));
+export const deleteServer = async (serviceId: number) => {
+  // تسویه‌ی ترافیک ایران قبل از حذف (بعد از حذف، شمارنده‌ی پنل دیگر قابل خواندن نیست)؛ خطای آن مانع حذف نمی‌شود
+  await pollIranService(null, serviceId, 0, true).catch((e) => console.error("final traffic settle failed", serviceId, e));
+  return run(serviceId, (p) => p.remove(serviceId));
+};
 export const refreshIp = (serviceId: number) => run(serviceId, (p) => p.refreshIp(serviceId));

@@ -22,7 +22,7 @@ function describe(r: InvoiceRow): string {
     case "purchase": return `خرید سرور${server}`;
     case "hourly": return `هزینه ساعتی${server} (${r.n} ساعت)`;
     case "monthly": return `هزینه ماهانه${server}`;
-    case "traffic": return `خرید ترافیک${server}`;
+    case "traffic": return `هزینه ترافیک${server}`;
     case "refund": return `بازگشت وجه${server}`;
     default: return r.amount > 0 ? "افزایش موجودی (مدیریت)" : "کسر موجودی (مدیریت)";
   }

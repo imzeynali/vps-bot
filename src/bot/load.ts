@@ -17,7 +17,7 @@ export const retryOnFlood: Transformer = async (prev, method, payload, signal) =
 };
 
 /** دکمه‌هایی که پول جابه‌جا می‌کنند یا روی سرور واقعی اثر دارند */
-const GUARDED = /^(buyc:|[a-z]{2}:b:|ctr:p:|delc:|rbc:|pw:)/;
+const GUARDED = /^(buyc:|[a-z]{2}:b:|delc:|rbc:|pw:)/;
 const busy = new Set<string>();
 
 export const singleFlight: MiddlewareFn<BotContext> = async (ctx, next) => {

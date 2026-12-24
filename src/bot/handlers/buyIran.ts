@@ -3,6 +3,7 @@ import type { BotContext } from "../context";
 import { query, queryOne } from "@/core";
 import { FAMILIES, OTHER_FAMILY, COUNTRY_ORDER, familyOfLabel, metaOf } from "@/datacenters/cgi/geo";
 import { ensureFanavaCatalog, ensurePishgamanCatalog, ensureRespinaCatalog } from "@/datacenters/virtualizor/iranCatalog";
+import { IRAN_FREE_GB, iranTrafficPrice } from "@/lib/iranTraffic";
 import { fmt, ramLabel } from "../helpers";
 import { registerRichBuy, type FlowAdapter, type FlowLoc, type FlowOs, type FlowPlan } from "./richBuy";
 
@@ -13,34 +14,23 @@ import { registerRichBuy, type FlowAdapter, type FlowLoc, type FlowOs, type Flow
  *  - Pishgaman و Fanava: مثل بقیه‌ی دیتاسنترها ← کشور ← سرور ← توزیع ← نسخه ← نام ← دوره ← ساخت
  *  - Respina: مرحله‌ی کشور حذف است؛ مستقیم «انتخاب سرور» با جدول (رم، هسته، هارد، ترافیک، قیمت ساعتی و روزانه)
  * پلن‌های Respina خودکار ساخته می‌شوند (Micro/Mini/Small/Medium) و به Planهای s1..s4 پنل وصلند.
- * ترافیک هر پلن از plans.dc_data.traffic_gb (پیش‌فرض ۱۰) و قیمت هر گیگ ترافیک اضافه از settings.traffic_price_toman (پیش‌فرض ۱٬۰۵۰).
+ * ترافیک: ۱۰ گیگ هدیه و بعد از آن کسر خودکار به ازای هر گیگ (src/lib/iranTraffic.ts).
  */
 type LocRow = { key: string; title: string; dc_ref: string };
 type Row = Omit<FlowPlan, "hourly" | "monthly"> & { t_hourly: number; t_monthly: number | null };
 const toPlan = (r: Row): FlowPlan => ({ ...r, hourly: r.t_hourly, monthly: r.t_monthly });
 const toLoc = (r: LocRow): FlowLoc => ({ ...r, cc: "ir" });
 
-const trafficOf = (p: FlowPlan) => Number((p as unknown as { dc_data?: { traffic_gb?: number } | null }).dc_data?.traffic_gb) || 10;
-/** قیمت هر گیگ ترافیک (تومان): settings.traffic_price_<id> ← settings.traffic_price_toman ← پیش‌فرض همان دیتاسنتر */
-async function trafficPrice(id: string, def: number): Promise<number> {
-  for (const k of [`traffic_price_${id}`, "traffic_price_toman"]) {
-    const r = await queryOne<{ value: string }>("SELECT value FROM settings WHERE key=$1", [k]).catch(() => null);
-    const n = Number(r?.value);
-    if (Number.isFinite(n) && n > 0) return n;
-  }
-  return def;
-}
-
 /** جدول و ورودی مستقیم (بدون کشور) مشترک دیتاسنترهای «پلن‌نام‌دار» */
-const tableExtra = (id: string, defTraffic: number, prepare: () => Promise<void>): Partial<FlowAdapter> => ({
+const tableExtra = (prepare: () => Promise<void>): Partial<FlowAdapter> => ({
   direct: true,
   prepare,
   table: {
     head: ["پلن", "رم", "هسته", "هارد", "ترافیک", "ساعتی", "روزانه"],
-    cells: (p) => [p.name, ramLabel(p).replace(/G$/, "GB"), String(p.cpu), `${p.disk_gb}GB`, `${trafficOf(p)}GB`, `${fmt(p.hourly)} ت`, `${fmt(p.hourly * 24)} ت`],
+    cells: (p) => [p.name, ramLabel(p).replace(/G$/, "GB"), String(p.cpu), `${p.disk_gb}GB`, `${IRAN_FREE_GB}GB هدیه`, `${fmt(p.hourly)} ت`, `${fmt(p.hourly * 24)} ت`],
     buyLabel: (p) => `🛒 خرید ${p.name} (${fmt(p.hourly)} ت / ساعت)`,
   },
-  footer: async () => `ترافیک: ${fmt(await trafficPrice(id, defTraffic))} تومان به ازای هر گیگ؛ دانلود و آپلود رایگان`,
+  footer: async () => `🎁 ${IRAN_FREE_GB} گیگ ترافیک اولیه هدیه است؛ بعد از آن هر گیگ ${fmt(await iranTrafficPrice())} تومان جدا از هزینه‌ی سرور از موجودی کسر می‌شود.`,
 });
 
 function iranAdapter(id: string, prefix: string, title: string, extra: Partial<FlowAdapter> = {}): FlowAdapter {
@@ -84,9 +74,9 @@ function iranAdapter(id: string, prefix: string, title: string, extra: Partial<F
   };
 }
 
-export const pishgamanAdapter = iranAdapter("pishgaman", "pg", "Pishgaman", tableExtra("pishgaman", 1000, ensurePishgamanCatalog));
-export const fanavaAdapter = iranAdapter("fanava", "fn", "Fanava", tableExtra("fanava", 1095, ensureFanavaCatalog));
-export const respinaAdapter = iranAdapter("respina", "rs", "Respina", tableExtra("respina", 1050, ensureRespinaCatalog));
+export const pishgamanAdapter = iranAdapter("pishgaman", "pg", "Pishgaman", tableExtra(ensurePishgamanCatalog));
+export const fanavaAdapter = iranAdapter("fanava", "fn", "Fanava", tableExtra(ensureFanavaCatalog));
+export const respinaAdapter = iranAdapter("respina", "rs", "Respina", tableExtra(ensureRespinaCatalog));
 
 export function registerBuyIran(bot: Bot<BotContext>) {
   for (const a of [pishgamanAdapter, respinaAdapter, fanavaAdapter]) registerRichBuy(bot, a);
