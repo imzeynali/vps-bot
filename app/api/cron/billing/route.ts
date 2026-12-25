@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getBot } from "@/bot";
 import { config } from "@/lib/config";
 import { runBilling } from "@/lib/billing";
+import { reconcileCrypto } from "@/lib/cryptoPay";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +13,8 @@ async function handle(req: Request) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
   const result = await runBilling(getBot().api);
-  return NextResponse.json({ ok: true, ...result });
+  const cryptoCredited = await reconcileCrypto(getBot().api).catch((e) => (console.error("crypto reconcile failed", e), 0));
+  return NextResponse.json({ ok: true, ...result, cryptoCredited });
 }
 
 export const GET = handle;

@@ -8,6 +8,8 @@ import { esc, fmt, normalizeDigits, show, uid } from "../helpers";
 import { backKb, mainMenu } from "../keyboards";
 import { getSettings } from "@/lib/settings";
 import { codes, payerInfo, reportPhoto, stamp } from "@/lib/adminGroup";
+import { createCryptoTopup, settleInvoice, type SettleResult } from "@/lib/cryptoPay";
+import { alert } from "../helpers";
 
 export function registerWallet(bot: Bot<BotContext>) {
   // ── حساب کاربری ───────────────────────────────────────────
@@ -72,13 +74,77 @@ export function registerWallet(bot: Bot<BotContext>) {
       return void ctx.reply(`❌ یک عدد معتبر (حداقل ${fmt(S.minTopup)}) بفرستید.`);
     }
     const amount = Number(txt);
+    await setState(uid(ctx), "topup_method", { amount });
+    const kb = new InlineKeyboard()
+      .text("🏦 درگاه زیبال", "pay:zibal").row()
+      .text("💳 کارت به کارت", "pay:card").row()
+      .text("🪙 پرداخت با کریپتو", "pay:crypto").row()
+      .text("➡️ بازگشت", "account");
+    await ctx.reply(`مبلغ شارژ: <b>${fmt(amount)}</b> تومان\n\nروش پرداخت را انتخاب کنید:`, { parse_mode: "HTML", reply_markup: kb });
+  });
+
+  /** مبلغی که کاربر در مرحله‌ی قبل وارد کرده */
+  const pendingAmount = async (id: number) => {
+    const st = await getState(id);
+    const amount = Number(st.data?.amount);
+    return st.state === "topup_method" && Number.isFinite(amount) && amount > 0 ? amount : null;
+  };
+  const EXPIRED = "این درخواست منقضی شده؛ دوباره «شارژ حساب» را بزنید.";
+
+  bot.callbackQuery("pay:zibal", (ctx) => alert(ctx, "درگاه زیبال به‌زودی فعال می‌شود."));
+
+  bot.callbackQuery("pay:card", async (ctx) => {
+    const amount = await pendingAmount(uid(ctx));
+    if (!amount) return alert(ctx, EXPIRED);
+    const S = await getSettings();
     await setState(uid(ctx), "topup_receipt", { amount });
-    await ctx.reply(
+    await show(
+      ctx,
       `مبلغ <b>${fmt(amount)}</b> تومان را به کارت زیر واریز کنید:\n\n` +
         `<code>${esc(S.cardNumber)}</code>\nبه نام: ${esc(S.cardOwner)}\n\n` +
         `سپس <b>عکس رسید</b> را همین‌جا بفرستید.`,
-      { parse_mode: "HTML", reply_markup: backKb() },
+      backKb(),
     );
+  });
+
+  bot.callbackQuery("pay:crypto", async (ctx) => {
+    const id = uid(ctx);
+    const amount = await pendingAmount(id);
+    if (!amount) return alert(ctx, EXPIRED);
+    // ادعای اتمیک: دو بار زدن دکمه دو فاکتور نمی‌سازد
+    const claimed = await queryOne("UPDATE users SET state=NULL WHERE id=$1 AND state='topup_method' RETURNING id", [id]);
+    if (!claimed) return;
+    const r = await createCryptoTopup(id, amount);
+    if ("error" in r) {
+      await setState(id, "topup_method", { amount }); // کاربر می‌تواند روش دیگری انتخاب کند
+      return alert(ctx, r.error);
+    }
+    await show(
+      ctx,
+      `🪙 <b>پرداخت با کریپتو</b>\n\nمبلغ شارژ: <b>${fmt(amount)}</b> تومان\nمعادل: <b>${r.usd}</b> دلار\n\n` +
+        `ارز و شبکه را در صفحه‌ی پرداخت انتخاب کنید و دقیقاً مبلغ نمایش‌داده‌شده را بفرستید (کارمزد شبکه ممکن است اضافه شود). ` +
+        `مهلت پرداخت یک ساعت است و حساب پس از تأیید شبکه خودکار شارژ می‌شود.`,
+      new InlineKeyboard().url("🔗 رفتن به صفحه‌ی پرداخت", r.url).row().text("🔄 بررسی پرداخت", `zcheck:${r.id}`).row().text("➡️ بازگشت", "account"),
+    );
+  });
+
+  const STATUS: Record<SettleResult, string> = {
+    credited: "✅ پرداخت تأیید شد و حساب شما شارژ شد.",
+    already: "✅ این پرداخت قبلاً به حساب شما اضافه شده است.",
+    waiting: "⏳ هنوز پرداخت تأیید نشده است. چند دقیقه دیگر دوباره بررسی کنید.",
+    underpaid: "⚠️ مبلغ ناقص واریز شده است؛ تا پایان مهلت، باقی‌مانده را واریز کنید.",
+    expired: "⌛️ مهلت این فاکتور تمام شده است. اگر مبلغی فرستاده‌اید به پشتیبانی پیام دهید.",
+    unknown: "فاکتور پیدا نشد.",
+  };
+
+  bot.callbackQuery(/^zcheck:(\d{1,9})$/, async (ctx) => {
+    const row = await queryOne<{ invoice_id: string | null }>(
+      "SELECT invoice_id FROM zypher_invoices WHERE id=$1 AND user_id=$2",
+      [Number(ctx.match[1]), uid(ctx)],
+    );
+    if (!row?.invoice_id) return alert(ctx, STATUS.unknown);
+    const r = await settleInvoice(ctx.api, row.invoice_id).catch((e) => (console.error("zypher check failed", e), null));
+    await alert(ctx, r ? STATUS[r] : "بررسی ممکن نشد. کمی بعد دوباره امتحان کنید.");
   });
 
   bot.on("message:photo", async (ctx) => {

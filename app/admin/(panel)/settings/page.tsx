@@ -6,6 +6,7 @@ export default async function Settings() {
   const rows: [string, string, string | number][] = [
     ["card_number", "شماره کارت", s.cardNumber], ["card_owner", "نام صاحب کارت", s.cardOwner], ["support", "یوزرنیم پشتیبانی", s.support],
     ["min_topup", "حداقل شارژ (تومان)", s.minTopup], ["min_balance_to_buy", "حداقل موجودی برای خرید (تومان)", s.minBalanceToBuy], ["ref_percent", "درصد پورسانت معرف", s.refPercent],
+    ["usdt_rate", "نرخ تتر (تومان) — ۰ = کریپتو غیرفعال", s.usdtRate],
   ];
   return (
     <div className="card">

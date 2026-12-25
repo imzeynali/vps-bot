@@ -18,6 +18,13 @@ const baseConfig = {
   minBalanceToBuy: num(process.env.MIN_BALANCE_TO_BUY, 100000),
   refPercent: num(process.env.REF_PERCENT, 10),
 
+  usdtRate: num(process.env.USDT_RATE, 0),
+  zypher: {
+    apiKey: (process.env.ZYPHER_API_KEY ?? "").trim(),
+    apiSecret: (process.env.ZYPHER_API_SECRET ?? "").trim(),
+    baseUrl: (process.env.ZYPHER_BASE_URL || "https://zypher.exchange/api").trim().replace(/\/+$/, ""),
+  },
+
   // ── اتصال به پنل Virtualizor (Admin API) ──
   virt: {
     url: (process.env.VIRT_URL ?? "").trim().replace(/\/+$/, ""), // مثلاً https://panel.example.com:4085

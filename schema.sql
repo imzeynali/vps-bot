@@ -314,3 +314,18 @@ CREATE TABLE IF NOT EXISTS ticket_messages (
 CREATE INDEX IF NOT EXISTS idx_tickets_user   ON tickets(user_id);
 CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ticket_msgs    ON ticket_messages(ticket_id, id);
+
+-- ── پرداخت کریپتو (Zypher) ──
+CREATE TABLE IF NOT EXISTS zypher_invoices (
+    id         SERIAL PRIMARY KEY,
+    user_id    BIGINT NOT NULL REFERENCES users(id),
+    amount     BIGINT NOT NULL,                  -- تومان
+    fiat_usd   NUMERIC(14,2) NOT NULL,
+    invoice_id TEXT UNIQUE,                      -- شناسه‌ی فاکتور در Zypher
+    status     TEXT NOT NULL DEFAULT 'pending',  -- pending / paid / expired / failed
+    payment_id INT REFERENCES payments(id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    checked_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_zypher_pending ON zypher_invoices(status, checked_at);
+CREATE INDEX IF NOT EXISTS idx_zypher_user ON zypher_invoices(user_id, created_at);

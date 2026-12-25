@@ -47,8 +47,9 @@
     "iran:traffic-probe": "tsx --env-file=.env.local scripts/iran-traffic-probe.ts",
     "test:rich": "tsx test/rich.ts",
     "test:wallet": "tsx --env-file=.env.local test/wallet.ts",
+    "test:zypher": "tsx --env-file=.env.local test/zypher.ts",
     "test:cgi": "tsx --env-file=.env.local test/cgi.ts",
-    "test": "npm run test:virt && npm run test:admin && npm run test:dc && npm run test:cgi && npm run test:cgimenu && npm run test:upcloudmenu && npm run test:xzonemenu && npm run test:h3chttp && npm run test:virtua && npm run test:upcloud && npm run test:xzone && npm run test:apiadmin && npm run test:rich && npm run test:wallet && npm run test:identity && npm run test:irantraffic"
+    "test": "npm run test:virt && npm run test:admin && npm run test:dc && npm run test:cgi && npm run test:cgimenu && npm run test:upcloudmenu && npm run test:xzonemenu && npm run test:h3chttp && npm run test:virtua && npm run test:upcloud && npm run test:xzone && npm run test:apiadmin && npm run test:rich && npm run test:wallet && npm run test:zypher && npm run test:identity && npm run test:irantraffic"
   },
   "dependencies": {
     "grammy": "^1.30.0",

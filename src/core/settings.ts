@@ -9,9 +9,10 @@ export interface Settings {
   minTopup: number;
   minBalanceToBuy: number;
   refPercent: number;
+  usdtRate: number;
 }
 
-export const SETTING_KEYS = ["card_number", "card_owner", "support", "min_topup", "min_balance_to_buy", "ref_percent"] as const;
+export const SETTING_KEYS = ["card_number", "card_owner", "support", "min_topup", "min_balance_to_buy", "ref_percent", "usdt_rate"] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
 let cache: { at: number; value: Settings } | null = null;
@@ -28,6 +29,7 @@ export async function getSettings(): Promise<Settings> {
     minTopup: num("min_topup", config.minTopup),
     minBalanceToBuy: num("min_balance_to_buy", config.minBalanceToBuy),
     refPercent: num("ref_percent", config.refPercent),
+    usdtRate: num("usdt_rate", config.usdtRate),
   };
   cache = { at: Date.now(), value };
   return value;

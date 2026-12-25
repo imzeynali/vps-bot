@@ -996,6 +996,43 @@ step_webhook() {
   grep -q '"ok":true' <<<"$out" || grep -q "ok: true" <<<"$out"
 }
 
+# ── Zypher (crypto payment gateway for wallet top-ups) ──
+zypher_configured() { [[ -n "$(env_get ZYPHER_API_KEY)" && -n "$(env_get ZYPHER_API_SECRET)" ]]; }
+
+ask_zypher_credentials() {
+  ZYPHER_API_KEY=""; ZYPHER_API_SECRET=""
+  info "Crypto top-ups use Zypher. Create a store at ${B}https://zypher.exchange/merchant${R} and copy its API key and secret."
+  info "A key starting with test_ is sandbox mode: only admins can use the crypto button."
+  confirm "Enter the Zypher API key and secret now?" y || return 0
+  prompt_secret ZYPHER_API_KEY "ZYPHER_API_KEY (hidden)"
+  prompt_secret ZYPHER_API_SECRET "ZYPHER_API_SECRET (hidden)"
+}
+
+step_env_zypher() {
+  [[ -n "$ZYPHER_API_KEY" && -n "$ZYPHER_API_SECRET" ]] || return 0
+  env_put ZYPHER_API_KEY "$ZYPHER_API_KEY"
+  env_put ZYPHER_API_SECRET "$ZYPHER_API_SECRET"
+  chown "$APP_USER":"$APP_USER" "$ENV_FILE"; chmod 600 "$ENV_FILE"
+}
+
+zypher_next_steps() {
+  info "Set this webhook URL in your Zypher store: ${B}$(env_get APP_URL)/api/zypher/webhook${R}"
+  info "Then set the USDT rate (Toman) in the bot: Admin Panel → settings. Crypto stays off while it is 0."
+}
+
+do_zypher() {
+  need_root
+  is_installed || { err "Not installed."; return 1; }
+  load_meta
+  section "Zypher — crypto payments"
+  zypher_configured && info "Credentials are already set; entering new ones replaces them."
+  ask_zypher_credentials
+  [[ -n "$ZYPHER_API_KEY" ]] || { info "Skipped."; return 0; }
+  step_env_zypher
+  systemctl restart "$SERVICE" && ok "Saved and restarted."
+  zypher_next_steps
+}
+
 step_command() {
   local src="$APP_DIR/install.sh"
   [[ -f "$src" ]] || return 0
@@ -1098,6 +1135,9 @@ do_install() {
   section "Identity verification (Zohal)"
   ask_zohal_token
 
+  section "Crypto payments (Zypher)"
+  ask_zypher_credentials
+
   section "International providers (all optional)"
   info "Choose which providers to set up now. Skipped ones stay hidden from users; add them any time later with:"
   info "${B}vpsbot cgi${R}  |  ${B}vpsbot h3c${R}  |  ${B}vpsbot virtua${R}  |  ${B}vpsbot upcloud${R}  |  ${B}vpsbot xzone${R}"
@@ -1127,6 +1167,7 @@ do_install() {
   printf "  %-18s %s\n" "UpCloud"     "$([[ -n "$UPCLOUD_TOKEN" ]] && echo "configured (catalog is imported in the next step)" || echo "not configured (run: vpsbot upcloud later)")"
   printf "  %-18s %s\n" "X-ZoneServers" "$([[ -n "$XZ_API_KEY" ]] && echo "configured (catalog is imported in the next step)" || echo "not configured (run: vpsbot xzone later)")"
   printf "  %-18s %s\n" "Zohal (KYC)" "$([[ -n "$ZOHAL_TOKEN" ]] && echo "configured" || echo "not configured (run: vpsbot zohal later)")"
+  printf "  %-18s %s\n" "Zypher (crypto)" "$([[ -n "$ZYPHER_API_KEY" ]] && echo "configured" || echo "not configured (run: vpsbot zypher later)")"
   printf "  %-18s %s\n" "App port"   "127.0.0.1:${PORT}"
   printf "  %-18s %s\n" "Install dir" "$APP_DIR"
   echo
@@ -1147,6 +1188,7 @@ do_install() {
   run_step "Writing UpCloud configuration"                             step_env_upcloud || return 1
   run_step "Writing X-Zone configuration"                              step_env_xzone || return 1
   run_step "Writing Zohal configuration"                               step_env_zohal || return 1
+  run_step "Writing Zypher configuration"                              step_env_zypher || return 1
   save_meta
   run_step "Installing dependencies (npm)"                             step_npm_install || return 1
   run_step "Creating database tables"                                  step_migrate  || return 1
@@ -1198,6 +1240,7 @@ do_install() {
     printf "  ${D}International (CGI): test the buy menu as a user. Bandwidth prices: /bw and /setbw in the bot. Re-run the wizard: ${R}${CYN}vpsbot cgi${R}\n"
   fi
   printf "  ${D}Iran (Virtualizor): define locations/OS in the bot with /addloc and /addos (see: vpsbot virt).${R}\n"
+  if zypher_configured; then zypher_next_steps; fi
 }
 
 # ───────────────────────────── Update ─────────────────────────────
@@ -1261,9 +1304,15 @@ do_update() {
     ask_zohal_token
     step_env_zohal
   fi
+  if ! zypher_configured; then
+    section "Crypto payments (Zypher)"
+    ask_zypher_credentials
+    step_env_zypher
+  fi
   run_step "Building the application"       step_build       || return 1
   run_step "Restarting the bot"             systemctl restart "$SERVICE" || return 1
   run_step "Refreshing the 'vpsbot' command" step_command
+  if zypher_configured; then zypher_next_steps; fi
   echo; ok "Updated ${GRY}${old}${R} → ${B}${new}${R}"
 }
 
@@ -1329,15 +1378,15 @@ settings_menu() {
   need_root
   is_installed || { err "Not installed."; pause; return; }
   load_meta
-  local keys=(BOT_TOKEN ADMIN_IDS SUPPORT_USERNAME CARD_NUMBER CARD_OWNER MIN_TOPUP MIN_BALANCE_TO_BUY REF_PERCENT VIRT_URL VIRT_API_KEY VIRT_API_PASS VIRT_INSECURE_TLS VIRT_USER_PREFIX VIRT_USER_DOMAIN VIRT_USER_START VPS_HOSTNAME_TEMPLATE CGI_AUTH_URL CGI_APP_CRED_ID CGI_APP_CRED_SECRET CGI_SECURITY_GROUP CGI_REGION CGI_REGION_MAP H3C_AUTH_URL H3C_USERNAME H3C_PASSWORD H3C_PROJECT H3C_USER_DOMAIN H3C_PROJECT_DOMAIN H3C_REGION_MAP H3C_NETWORK H3C_SECURITY_GROUP H3C_VOLUME_TYPE H3C_PRICES VIRTUA_API_KEY VIRTUA_PROJECT VIRTUA_PASSWORD_FIELD VIRTUA_PRICES UPCLOUD_TOKEN UPCLOUD_ZONES UPCLOUD_PASSWORD_MODE UPCLOUD_PRICES XZ_API_KEY XZ_SIGNING_SECRET XZ_LOCATIONS XZ_PRICES ZOHAL_TOKEN)
-  local labels=("Bot token" "Admin IDs" "Support username" "Card number" "Card owner" "Minimum top-up" "Minimum balance to buy" "Referral percent" "Virtualizor URL" "Virtualizor API key" "Virtualizor API pass" "Self-signed SSL (1/0)" "Panel user e-mail prefix" "Panel user e-mail domain" "First user number" "VPS hostname template" "CGI Keystone URL" "CGI credential ID" "CGI credential secret" "CGI security group" "CGI default region" "CGI location→region map" "3HCloud Keystone URL template ({code})" "3HCloud API username" "3HCloud API password" "3HCloud project" "3HCloud user domain" "3HCloud project domain" "3HCloud location→region map" "3HCloud public network" "3HCloud security group" "3HCloud disk type" "3HCloud flavor prices" "Virtua API key" "Virtua project UUID" "Virtua password field" "Virtua offer prices" "UpCloud API token" "UpCloud zones" "UpCloud password mode" "UpCloud plan prices" "X-Zone API key" "X-Zone signing secret" "X-Zone locations" "X-Zone plan prices" "Zohal API token")
+  local keys=(BOT_TOKEN ADMIN_IDS SUPPORT_USERNAME CARD_NUMBER CARD_OWNER MIN_TOPUP MIN_BALANCE_TO_BUY REF_PERCENT VIRT_URL VIRT_API_KEY VIRT_API_PASS VIRT_INSECURE_TLS VIRT_USER_PREFIX VIRT_USER_DOMAIN VIRT_USER_START VPS_HOSTNAME_TEMPLATE CGI_AUTH_URL CGI_APP_CRED_ID CGI_APP_CRED_SECRET CGI_SECURITY_GROUP CGI_REGION CGI_REGION_MAP H3C_AUTH_URL H3C_USERNAME H3C_PASSWORD H3C_PROJECT H3C_USER_DOMAIN H3C_PROJECT_DOMAIN H3C_REGION_MAP H3C_NETWORK H3C_SECURITY_GROUP H3C_VOLUME_TYPE H3C_PRICES VIRTUA_API_KEY VIRTUA_PROJECT VIRTUA_PASSWORD_FIELD VIRTUA_PRICES UPCLOUD_TOKEN UPCLOUD_ZONES UPCLOUD_PASSWORD_MODE UPCLOUD_PRICES XZ_API_KEY XZ_SIGNING_SECRET XZ_LOCATIONS XZ_PRICES ZOHAL_TOKEN ZYPHER_API_KEY ZYPHER_API_SECRET)
+  local labels=("Bot token" "Admin IDs" "Support username" "Card number" "Card owner" "Minimum top-up" "Minimum balance to buy" "Referral percent" "Virtualizor URL" "Virtualizor API key" "Virtualizor API pass" "Self-signed SSL (1/0)" "Panel user e-mail prefix" "Panel user e-mail domain" "First user number" "VPS hostname template" "CGI Keystone URL" "CGI credential ID" "CGI credential secret" "CGI security group" "CGI default region" "CGI location→region map" "3HCloud Keystone URL template ({code})" "3HCloud API username" "3HCloud API password" "3HCloud project" "3HCloud user domain" "3HCloud project domain" "3HCloud location→region map" "3HCloud public network" "3HCloud security group" "3HCloud disk type" "3HCloud flavor prices" "Virtua API key" "Virtua project UUID" "Virtua password field" "Virtua offer prices" "UpCloud API token" "UpCloud zones" "UpCloud password mode" "UpCloud plan prices" "X-Zone API key" "X-Zone signing secret" "X-Zone locations" "X-Zone plan prices" "Zohal API token" "Zypher API key" "Zypher API secret")
   while true; do
     banner; section "Bot settings"
     local i v
     for i in "${!keys[@]}"; do
       v="$(env_get "${keys[$i]}")"
       [[ "${keys[$i]}" == BOT_TOKEN ]] && v="${v%%:*}:••••••••"
-      [[ ( "${keys[$i]}" == VIRT_API_* || "${keys[$i]}" == CGI_APP_CRED_SECRET || "${keys[$i]}" == H3C_PASSWORD || "${keys[$i]}" == VIRTUA_API_KEY || "${keys[$i]}" == UPCLOUD_TOKEN || "${keys[$i]}" == XZ_API_KEY || "${keys[$i]}" == XZ_SIGNING_SECRET || "${keys[$i]}" == ZOHAL_TOKEN ) && -n "$v" ]] && v="${v:0:4}••••••••"
+      [[ ( "${keys[$i]}" == VIRT_API_* || "${keys[$i]}" == CGI_APP_CRED_SECRET || "${keys[$i]}" == H3C_PASSWORD || "${keys[$i]}" == VIRTUA_API_KEY || "${keys[$i]}" == UPCLOUD_TOKEN || "${keys[$i]}" == XZ_API_KEY || "${keys[$i]}" == XZ_SIGNING_SECRET || "${keys[$i]}" == ZOHAL_TOKEN || "${keys[$i]}" == ZYPHER_API_* ) && -n "$v" ]] && v="${v:0:4}••••••••"
       printf "   ${CYN}%d${R}  %-24s ${D}%s${R}\n" "$((i + 1))" "${labels[$i]}" "$v"
     done
     printf "   ${CYN}e${R}  Edit .env.local in nano\n"
@@ -1355,7 +1404,7 @@ settings_menu() {
       [0-9]|[1-9][0-9])
         (( c >= 1 && c <= ${#keys[@]} )) || continue
         local k="${keys[$((c - 1))]}" nv
-        if [[ "$k" == CGI_APP_CRED_SECRET || "$k" == H3C_PASSWORD || "$k" == VIRTUA_API_KEY || "$k" == UPCLOUD_TOKEN || "$k" == XZ_API_KEY || "$k" == XZ_SIGNING_SECRET || "$k" == ZOHAL_TOKEN ]]; then prompt_secret nv "New value for ${labels[$((c - 1))]} (hidden)"; env_put "$k" "$nv"
+        if [[ "$k" == CGI_APP_CRED_SECRET || "$k" == H3C_PASSWORD || "$k" == VIRTUA_API_KEY || "$k" == UPCLOUD_TOKEN || "$k" == XZ_API_KEY || "$k" == XZ_SIGNING_SECRET || "$k" == ZOHAL_TOKEN || "$k" == ZYPHER_API_* ]]; then prompt_secret nv "New value for ${labels[$((c - 1))]} (hidden)"; env_put "$k" "$nv"
         else prompt nv "New value for ${labels[$((c - 1))]}" "" '.+' "Cannot be empty."; env_set "$k" "$nv"; fi
         systemctl restart "$SERVICE" && ok "Saved and restarted."
         [[ "$k" == BOT_TOKEN ]] && do_webhook
@@ -1462,6 +1511,7 @@ Usage: vpsbot [command]
   upcloud        UpCloud wizard: read account, zones, catalog import, live test
   xzone          X-ZoneServers wizard: read account & limits, catalog import, live test
   zohal          set or replace the Zohal API token (identity check for Iran servers)
+  zypher         set or replace ZYPHER_API_KEY / ZYPHER_API_SECRET (crypto payments)
   backup         dump the database to ${BACKUP_DIR}
   uninstall      remove the bot
 EOF
@@ -1489,6 +1539,7 @@ case "${1:-menu}" in
   upcloud)        do_upcloud ;;
   xzone)          do_xzone ;;
   zohal)          do_zohal ;;
+  zypher)         do_zypher ;;
   backup)         do_backup ;;
   uninstall)      do_uninstall ;;
   -h|--help|help) usage ;;

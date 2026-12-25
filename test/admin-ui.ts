@@ -186,6 +186,7 @@ async function main() {
   await cb("topup", 901);
   assert.match(lastText(), /150,000/);
   await say("200000", 901);
+  await cb("pay:card", 901);
   assert.match(lastText(), /6037-9999-1111-2222/);
   console.log("✔ bot messages use DB settings");
 

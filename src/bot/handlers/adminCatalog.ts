@@ -187,6 +187,7 @@ const SETTINGS: { key: SettingKey; label: string; kind: "text" | "int" | "suppor
   { key: "min_topup", label: "حداقل شارژ (تومان)", kind: "int" },
   { key: "min_balance_to_buy", label: "حداقل موجودی برای خرید (تومان)", kind: "int" },
   { key: "ref_percent", label: "درصد پورسانت دعوت (٪)", kind: "percent" },
+  { key: "usdt_rate", label: "نرخ تتر برای پرداخت کریپتو (تومان، 0 = غیرفعال)", kind: "int" },
 ];
 
 async function settingsView() {
@@ -198,6 +199,7 @@ async function settingsView() {
     min_topup: fmt(S.minTopup),
     min_balance_to_buy: fmt(S.minBalanceToBuy),
     ref_percent: String(S.refPercent),
+    usdt_rate: fmt(S.usdtRate),
   };
   const kb = new InlineKeyboard();
   let text = "⚙️ <b>تنظیمات ربات</b>\n\n";
