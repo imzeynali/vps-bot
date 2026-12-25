@@ -14,7 +14,7 @@ set -uo pipefail
 cd /tmp 2>/dev/null || true
 
 # ───────────────────────────── Settings ─────────────────────────────
-INSTALLER_VERSION="1.11.0"
+INSTALLER_VERSION="1.12.0"
 DEFAULT_REPO="YOUR_GITHUB_USERNAME/vps-bot-next"   # ← replace with your own repo
 APP_USER="vpsbot"
 INSTALL_ROOT="/opt/vps-bot"
@@ -43,6 +43,7 @@ UPCLOUD_TOKEN=""
 XZ_API_KEY=""
 XZ_SIGNING_SECRET=""
 ZOHAL_TOKEN=""
+ZYPHER_API_KEY=""; ZYPHER_API_SECRET=""
 H3C_LOCS=(mia dfw sfo waw ala mnl)
 h3c_default_region() { case "$1" in mia) echo Miami;; dfw) echo Dallas;; sfo) echo SanFrancisco;; waw) echo Warsaw;; ala) echo Almaty;; mnl) echo Manila;; *) echo "-";; esac; }
 h3c_title() { case "$1" in mia) echo "🇺🇸 Miami";; dfw) echo "🇺🇸 Dallas";; sfo) echo "🇺🇸 San Francisco";; waw) echo "🇵🇱 Warsaw";; ala) echo "🇰🇿 Almaty";; mnl) echo "🇵🇭 Manila";; *) echo "$1";; esac; }
@@ -1001,11 +1002,13 @@ zypher_configured() { [[ -n "$(env_get ZYPHER_API_KEY)" && -n "$(env_get ZYPHER_
 
 ask_zypher_credentials() {
   ZYPHER_API_KEY=""; ZYPHER_API_SECRET=""
-  info "Crypto top-ups use Zypher. Create a store at ${B}https://zypher.exchange/merchant${R} and copy its API key and secret."
+  info "Crypto wallet top-ups go through the Zypher gateway."
+  info "Get the API key and API secret (API pass) from ${B}https://zypher.exchange/merchant${R}. If your store has an IP allowlist, add: ${B}$(public_ip)${R}"
   info "A key starting with test_ is sandbox mode: only admins can use the crypto button."
+  warn "Without them crypto top-up stays off."
   confirm "Enter the Zypher API key and secret now?" y || return 0
-  prompt_secret ZYPHER_API_KEY "ZYPHER_API_KEY (hidden)"
-  prompt_secret ZYPHER_API_SECRET "ZYPHER_API_SECRET (hidden)"
+  prompt_secret ZYPHER_API_KEY "Zypher API key (hidden)"
+  prompt_secret ZYPHER_API_SECRET "Zypher API secret / API pass (hidden)"
 }
 
 step_env_zypher() {
@@ -1257,21 +1260,57 @@ do_backup() {
   fi
 }
 
+# Asks only for the credentials that are not in .env.local yet. Sets CREDS_ADDED=1 if something was saved.
+ask_missing_credentials() {
+  if ! zohal_configured; then
+    section "Identity verification (Zohal)"
+    ask_zohal_token
+    step_env_zohal
+    [[ -n "$ZOHAL_TOKEN" ]] && CREDS_ADDED=1
+  fi
+  if ! zypher_configured; then
+    section "Crypto payments (Zypher)"
+    ask_zypher_credentials
+    step_env_zypher
+    [[ -n "$ZYPHER_API_KEY" ]] && CREDS_ADDED=1
+  fi
+  return 0
+}
+
 do_update() {
   need_root
   is_installed || { err "Not installed yet — choose Install first."; return 1; }
   load_meta
-  banner; section "Update"
+  # Set when an older copy of this script fetched the code and handed over to the new one.
+  local resumed="${VPSBOT_UPDATE_FROM:-}" asked=0
+  unset VPSBOT_UPDATE_FROM
+  CREDS_ADDED=0
   : >>"$LOG_FILE"
   local old new
-  old="$(as_app git -C "$APP_DIR" rev-parse --short HEAD 2>/dev/null)"
-
-  run_step "Backing up the database"        do_backup || warn "Continuing without a fresh backup."
-  run_step "Fetching latest code"           app_run "git fetch --depth 1 origin '$BRANCH' && git reset --hard FETCH_HEAD" || return 1
-  new="$(as_app git -C "$APP_DIR" rev-parse --short HEAD 2>/dev/null)"
-  if [[ "$old" == "$new" ]]; then
-    info "Already on the latest version (${new})."
-    confirm "Rebuild and restart anyway?" n || return 0
+  if [[ -n "$resumed" ]]; then
+    old="$resumed"
+    new="$(as_app git -C "$APP_DIR" rev-parse --short HEAD 2>/dev/null)"
+  else
+    banner; section "Update"
+    old="$(as_app git -C "$APP_DIR" rev-parse --short HEAD 2>/dev/null)"
+    run_step "Backing up the database"        do_backup || warn "Continuing without a fresh backup."
+    run_step "Fetching latest code"           app_run "git fetch --depth 1 origin '$BRANCH' && git reset --hard FETCH_HEAD" || return 1
+    new="$(as_app git -C "$APP_DIR" rev-parse --short HEAD 2>/dev/null)"
+    if [[ "$old" == "$new" ]]; then
+      info "Already on the latest version (${new})."
+      ask_missing_credentials; asked=1
+      if ! confirm "Rebuild and restart anyway?" n; then
+        if [[ "$CREDS_ADDED" == 1 ]]; then
+          run_step "Restarting the bot" systemctl restart "$SERVICE" || return 1
+          if zypher_configured; then zypher_next_steps; fi
+        fi
+        return 0
+      fi
+    elif ! cmp -s "$APP_DIR/install.sh" "${BASH_SOURCE[0]}"; then
+      # The installer itself changed: continue with the new one, so new questions appear in this same run.
+      run_step "Loading the new installer"    step_command
+      VPSBOT_UPDATE_FROM="$old" exec bash "$APP_DIR/install.sh" update
+    fi
   fi
   run_step "Fixing file permissions"        fix_perms
   run_step "Installing dependencies"        step_npm_install || return 1
@@ -1299,16 +1338,7 @@ do_update() {
       run_step "Refreshing the 3HCloud catalog" app_run "npm run --silent h3c:seed" || warn "3HCloud catalog refresh failed (see $LOG_FILE)."
     fi
   fi
-  if ! zohal_configured; then
-    section "Identity verification (Zohal)"
-    ask_zohal_token
-    step_env_zohal
-  fi
-  if ! zypher_configured; then
-    section "Crypto payments (Zypher)"
-    ask_zypher_credentials
-    step_env_zypher
-  fi
+  [[ "$asked" == 1 ]] || ask_missing_credentials
   run_step "Building the application"       step_build       || return 1
   run_step "Restarting the bot"             systemctl restart "$SERVICE" || return 1
   run_step "Refreshing the 'vpsbot' command" step_command
