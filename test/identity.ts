@@ -25,7 +25,8 @@ async function main() {
   const { getBot } = await import("../src/bot/index");
   const { query, queryOne, pool } = await import("../src/core");
   const { parseMobile, parseNationalCode } = await import("../src/lib/identity");
-  await query("DELETE FROM users WHERE id IN (900, 911, 912)");
+  await query("DELETE FROM card_invoices WHERE user_id IN (900, 911, 912, 913)");
+  await query("DELETE FROM users WHERE id IN (900, 911, 912, 913)");
 
   const bot = getBot();
   const out: { method: string; payload: any }[] = [];
@@ -134,8 +135,42 @@ async function main() {
   }
   assert.equal(await row(), null);
 
+  // ── کارت‌به‌کارت: اول احراز هویت، بعد اطلاعات واریز ──
+  const { config } = await import("../src/core/config");
+  const { setSetting } = await import("../src/core/settings");
+  config.blu.apiKey = "test-key-0123456789";
+  await setSetting("blu_card", "6219-8610-1111-2222");
+  const invoices = async () => (await queryOne<any>("SELECT count(*)::int n FROM card_invoices WHERE user_id=$1", [id]))!.n;
+  const toCard = async () => { await cb("topup"); await say("250000"); await cb("pay:card"); };
+
+  id = 913;
+  mode = "matched";
+  await say("/start");
+  await toCard();
+  assert.ok(text().includes("انجام نشده") && buttons().includes("kyc:start") && !text().includes("6219"));
+  assert.equal(await invoices(), 0);
+  mode = "mismatch"; // تلاش ناموفق: مبلغ حفظ می‌شود ولی کارت نشان داده نمی‌شود
+  await cb("kyc:start"); await fill();
+  assert.ok(text().includes("تأیید نشد") && !text().includes("6219"));
+  mode = "matched";
+  await cb("kyc:start"); await fill();
+  assert.ok(text().includes("با موفقیت") && text().includes("6219-8610-1111-2222") && text().includes("250,"));
+  assert.equal(await invoices(), 1);
+  await toCard(); // بار دوم مستقیم
+  assert.ok(text().includes("6219") && !text().includes("احراز هویت"));
+
+  id = 900; // ادمین معاف
+  await toCard();
+  assert.ok(text().includes("6219") && !text().includes("احراز هویت"));
+  assert.equal(await row(), null);
+
+  id = 911; // کسی که برای خرید سرور احراز شده، برای کارت‌به‌کارت دوباره پرسیده نمی‌شود
+  await toCard();
+  assert.ok(text().includes("6219") && !text().includes("احراز هویت"));
+
   await query("DELETE FROM plans WHERE id=$1", [plan!.id]);
-  await query("DELETE FROM users WHERE id IN (900, 911, 912)");
+  await query("DELETE FROM card_invoices WHERE user_id IN (900, 911, 912, 913)");
+  await query("DELETE FROM users WHERE id IN (900, 911, 912, 913)");
   console.log("✅ identity: همه‌ی آزمون‌ها موفق");
   await pool.end();
   srv.close();

@@ -5,20 +5,25 @@ import { getState, setState } from "@/lib/state";
 import { queryOne } from "@/lib/db";
 import { payerInfo, report, reportError, stamp } from "@/lib/adminGroup";
 import { shahkar } from "@/lib/zohal";
+import { showCardInvoice } from "../cardPay";
+import { bluCardReady } from "@/lib/bluCard";
 import {
-  KYC_DATACENTERS, canBuyKycServers, claimAttempt, isVerified, parseFullName, parseMobile, parseNationalCode, refundAttempt, saveVerified,
+  KYC_DATACENTERS, claimAttempt, isVerified, parseFullName, parseMobile, parseNationalCode, passesKyc, refundAttempt, saveVerified,
 } from "@/lib/identity";
 import { esc, show, uid } from "../helpers";
 
 /**
- * احراز هویت پیش از خرید سرور ایران (Pishgaman / Respina / Fanava) — فقط یک بار:
+ * احراز هویت پیش از خرید سرور ایران (Pishgaman / Respina / Fanava) و پیش از کارت‌به‌کارت — فقط یک بار:
  *   نام و نام خانوادگی ← کد ملی ← موبایل ← استعلام شاهکار (زحل)
  * اگر تأیید نشود چیزی ذخیره نمی‌شود و دفعه‌ی بعد مراحل دوباره پرسیده می‌شود.
  */
 const S_NAME = "kyc_name";
 const S_CODE = "kyc_code";
 const S_MOBILE = "kyc_mobile";
-interface Data { dc?: string; first?: string; last?: string; nc?: string }
+/** مقصدی که کاربر قبل از احراز هویت می‌خواست: دیتاسنتر خرید، یا مبلغ کارت‌به‌کارت (تومان) */
+interface Dest { dc?: string; card?: number }
+interface Data extends Dest { first?: string; last?: string; nc?: string }
+const destOf = ({ dc, card }: Data): Dest => ({ dc, card });
 
 /** ورود و همه‌ی دکمه‌های جریان خرید دیتاسنترهای ایرانی (شامل دکمه‌های پیام‌های قدیمی) */
 const IRAN_CALLBACK = new RegExp(`^(?:dc:(${KYC_DATACENTERS.join("|")})$|(pg|rs|fn):)`);
@@ -34,10 +39,10 @@ async function dataOf(userId: number): Promise<Data> {
   return ((await getState(userId)).data ?? {}) as Data;
 }
 
-/** صفحه‌ی وضعیت؛ dc = دیتاسنتری که کاربر قصد خریدش را داشت */
-export async function showKycStatus(ctx: BotContext, dc?: string) {
+/** صفحه‌ی وضعیت؛ dest = کاری که بعد از تأیید باید ادامه پیدا کند */
+export async function showKycStatus(ctx: BotContext, dest: Dest = {}) {
   const ok = await isVerified(uid(ctx));
-  await setState(uid(ctx), null, dc ? { dc } : null);
+  await setState(uid(ctx), null, { ...dest });
   if (ok) {
     return show(ctx, "🪪 <b>احراز هویت</b>\n\nوضعیت: 🟢 <b>تأیید شده</b>", kb(["⬅️ حساب کاربری", "account"]));
   }
@@ -51,7 +56,7 @@ export async function showKycStatus(ctx: BotContext, dc?: string) {
 }
 
 async function askName(ctx: BotContext, d: Data) {
-  await setState(uid(ctx), S_NAME, { dc: d.dc });
+  await setState(uid(ctx), S_NAME, { ...destOf(d) });
   await show(
     ctx,
     "🪪 <b>احراز هویت — گام ۱ از ۳</b>\n\n👤 <b>نام و نام خانوادگی</b> خود را همان‌طور که در کارت ملی ثبت شده در یک پیام بفرستید:\n<i>مثال:</i> <code>محمد رضایی</code>",
@@ -60,7 +65,7 @@ async function askName(ctx: BotContext, d: Data) {
 }
 
 async function askCode(ctx: BotContext, d: Data) {
-  await setState(uid(ctx), S_CODE, { dc: d.dc, first: d.first, last: d.last });
+  await setState(uid(ctx), S_CODE, { ...destOf(d), first: d.first, last: d.last });
   await show(
     ctx,
     `🪪 <b>احراز هویت — گام ۲ از ۳</b>\n\n👤 نام: <b>${esc(d.first)}</b>\n👤 نام خانوادگی: <b>${esc(d.last)}</b>\n\n🆔 حالا <b>کد ملی</b> ۱۰ رقمی خود را بفرستید:\n<i>مثال:</i> <code>0084575948</code>`,
@@ -90,7 +95,7 @@ async function verify(ctx: BotContext, d: Data, mobile: string) {
   await ctx.reply("⏳ در حال استعلام از سامانه شاهکار…");
   const r = await shahkar(mobile, d.nc!);
   const retry: [string, string] = ["🔁 تلاش دوباره", "kyc:start"];
-  await setState(id, null, d.dc ? { dc: d.dc } : null); // مقصد برای تلاش دوباره
+  await setState(id, null, { ...destOf(d) }); // مقصد برای تلاش دوباره
 
   if (r.status === "unavailable") {
     await refundAttempt(id);
@@ -106,23 +111,31 @@ async function verify(ctx: BotContext, d: Data, mobile: string) {
 
   await saveVerified(id, { first: d.first!, last: d.last!, nationalCode: d.nc!, mobile });
   await setState(id, null);
-  await ctx.reply("✅ <b>احراز هویت شما با موفقیت انجام شد.</b>\n\nاکنون می‌توانید لیست سرورها را ببینید و خرید کنید.", {
+  void (async () =>
+    report(ctx.api, "followup", `🪪 <b>احراز هویت موفق</b> \n🕒 ${stamp()}\n👤 ${esc(d.first)} ${esc(d.last)}\n${await payerInfo(id)}`))().catch(() => {});
+
+  const done = "✅ <b>احراز هویت شما با موفقیت انجام شد.</b>";
+  if (d.card) {
+    await ctx.reply(done, { parse_mode: "HTML" });
+    const error = (await bluCardReady()) ? await showCardInvoice(ctx, d.card) : "کارت‌به‌کارت فعلاً در دسترس نیست.";
+    if (error) await ctx.reply(`⚠️ ${error}`, { reply_markup: kb(["💳 شارژ حساب", "topup"], home) });
+    return;
+  }
+  await ctx.reply(`${done}\n\nاکنون می‌توانید لیست سرورها را ببینید و خرید کنید.`, {
     parse_mode: "HTML",
     reply_markup: d.dc ? kb(["🖥 مشاهده لیست سرورها", `dc:${d.dc}`], home) : kb(["🛒 خرید سرور جدید", "buy"], home),
   });
-  void (async () =>
-    report(ctx.api, "followup", `🪪 <b>احراز هویت موفق</b> \n🕒 ${stamp()}\n👤 ${esc(d.first)} ${esc(d.last)}\n${await payerInfo(id)}`))().catch(() => {});
 }
 
 export function registerIdentity(bot: Bot<BotContext>) {
   // دروازه: باید قبل از هندلرهای خرید ثبت شود
   bot.callbackQuery(IRAN_CALLBACK, async (ctx, next) => {
-    if (await canBuyKycServers(uid(ctx))) return next();
+    if (await passesKyc(uid(ctx))) return next();
     const data = ctx.callbackQuery.data;
-    await showKycStatus(ctx, data.startsWith("dc:") ? data.slice(3) : DC_OF_PREFIX[data.slice(0, 2)]);
+    await showKycStatus(ctx, { dc: data.startsWith("dc:") ? data.slice(3) : DC_OF_PREFIX[data.slice(0, 2)] });
   });
 
-  bot.callbackQuery("kyc", async (ctx) => showKycStatus(ctx, (await dataOf(uid(ctx))).dc));
+  bot.callbackQuery("kyc", async (ctx) => showKycStatus(ctx, destOf(await dataOf(uid(ctx)))));
   bot.callbackQuery(["kyc:start", "kyc:name"], async (ctx) => {
     if (await isVerified(uid(ctx))) return showKycStatus(ctx);
     await askName(ctx, await dataOf(uid(ctx)));

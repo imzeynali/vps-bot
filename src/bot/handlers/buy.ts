@@ -12,7 +12,7 @@ import { getSettings } from "@/lib/settings";
 import { codes, payerInfo, report, stamp } from "@/lib/adminGroup";
 import { dcFlag } from "../dcFlag";
 import { MENU_DATACENTERS, getDatacenter, isEnabled, isPurchasable, isSoldOut } from "@/datacenters";
-import { KYC_DATACENTERS, canBuyKycServers } from "@/lib/identity";
+import { KYC_DATACENTERS, passesKyc } from "@/lib/identity";
 import { showKycStatus } from "./identity";
 
 interface Loc {
@@ -154,7 +154,7 @@ export async function performPurchase(
   const mode = i.mode;
   // سرور ایران فقط برای کاربر احرازشده یا ادمین (همه‌ی مسیرهای خرید از اینجا می‌گذرند)
   const plan = await queryOne<{ datacenter: string }>("SELECT datacenter FROM plans WHERE id=$1", [i.planId]);
-  if (plan && KYC_DATACENTERS.includes(plan.datacenter) && !(await canBuyKycServers(uid(ctx)))) return showKycStatus(ctx, plan.datacenter);
+  if (plan && KYC_DATACENTERS.includes(plan.datacenter) && !(await passesKyc(uid(ctx)))) return showKycStatus(ctx, { dc: plan.datacenter });
   // ۱) کسر هزینه + ثبت سرویس (provisioning) در یک تراکنش سریع؛ ساخت روی دیتاسنتر بعد از commit
   const result = await purchaseService({ userId: uid(ctx), planId: i.planId, locKey: i.locKey, osKey: i.osKey, mode, dcMeta: i.dcMeta }).catch(
     (e) => {

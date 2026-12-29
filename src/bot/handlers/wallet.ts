@@ -7,7 +7,10 @@ import { getState, setState } from "@/lib/state";
 import { esc, fmt, normalizeDigits, show, uid } from "../helpers";
 import { backKb } from "../keyboards";
 import { getSettings } from "@/lib/settings";
-import { INVOICE_MINUTES, bluCardReady, cardInvoiceStatus, createCardInvoice, reconcileCards } from "@/lib/bluCard";
+import { bluCardReady, cardInvoiceStatus, reconcileCards } from "@/lib/bluCard";
+import { passesKyc } from "@/lib/identity";
+import { showCardInvoice } from "../cardPay";
+import { showKycStatus } from "./identity";
 import { createCryptoTopup, settleInvoice, type SettleResult } from "@/lib/cryptoPay";
 import { alert } from "../helpers";
 
@@ -98,18 +101,10 @@ export function registerWallet(bot: Bot<BotContext>) {
     const amount = await pendingAmount(id);
     if (!amount) return alert(ctx, EXPIRED);
     if (!(await bluCardReady())) return alert(ctx, "کارت‌به‌کارت فعلاً در دسترس نیست؛ روش دیگری انتخاب کنید.");
-    const inv = await createCardInvoice(id, amount);
-    if ("error" in inv) return alert(ctx, inv.error);
-    await setState(id, null);
-    const S = await getSettings();
-    await show(
-      ctx,
-      `💳 <b>کارت به کارت</b>\n\nدقیقاً این مبلغ را واریز کنید:\n<code>${fmt(inv.payAmount)}</code> تومان\n` +
-        `(<code>${Number(inv.payAmount) * 10}</code> ریال)\n\nبه کارت:\n<code>${esc(S.bluCard)}</code>\nبه نام: ${esc(S.bluOwner)}\n\n` +
-        `⚠️ چند تومان آخر برای شناسایی واریز شماست؛ مبلغ را گرد نکنید. همین مبلغ کامل به کیف پول شما اضافه می‌شود.\n` +
-        `⏱ مهلت: ${INVOICE_MINUTES} دقیقه. تأیید خودکار است و نیازی به ارسال رسید نیست.`,
-      new InlineKeyboard().text("🔄 بررسی واریز", `ccheck:${inv.id}`).row().text("➡️ بازگشت", "account"),
-    );
+    // کارت‌به‌کارت فقط برای کاربر احرازشده یا ادمین
+    if (!(await passesKyc(id))) return showKycStatus(ctx, { card: amount });
+    const error = await showCardInvoice(ctx, amount);
+    if (error) await alert(ctx, error);
   });
 
   bot.callbackQuery(/^ccheck:(\d{1,9})$/, async (ctx) => {

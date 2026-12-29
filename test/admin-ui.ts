@@ -187,6 +187,7 @@ async function main() {
   assert.match(lastText(), /150,000/);
   await say("200000", 901);
   (await import("../src/core/config")).config.blu.apiKey = "test-key-0123456789";
+  await query("INSERT INTO user_identity (user_id, verified_at) VALUES (901, now()) ON CONFLICT (user_id) DO UPDATE SET verified_at=now()");
   await cb("pay:card", 901);
   assert.match(lastText(), /6219-8610-1111-2222/);
   console.log("✔ bot messages use DB settings");
