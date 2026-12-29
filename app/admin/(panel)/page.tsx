@@ -61,7 +61,7 @@ export default async function Dashboard() {
             <div><span className="k">موجودی کاربران</span><b>{num(bal?.sum)}</b></div>
           </div>
           <div className="row">
-            <Link className="btn pri" href="/admin/payments"><CreditCard size={17} />{(pay?.n ?? 0) > 0 ? `بررسی ${num(pay?.n)} پرداخت در انتظار` : "پرداخت‌ها"}</Link>
+            <Link className="btn pri" href="/admin/payments"><CreditCard size={17} />پرداخت‌ها</Link>
             <Link className="btn ghost" href="/admin/broadcast"><Megaphone size={17} />پیام همگانی</Link>
           </div>
         </section>

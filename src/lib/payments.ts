@@ -1,9 +1,9 @@
 import type { PoolClient } from "pg";
-import { query, withTx } from "@/core";
+import { withTx } from "@/core";
 import { getSettings } from "@/core/settings";
 import { tagLedger } from "./ledger";
 
-/** تأیید/رد پرداخت (تراکنش دیتابیس) — مشترک بین ربات و پنل وب؛ ایدمپوتنت: دومین تأیید null برمی‌گرداند */
+/** ثبت پرداخت تأییدشده (تراکنش دیتابیس)؛ ایدمپوتنت: دومین تأیید null برمی‌گرداند */
 export interface ApprovedPayment { p: { id: number; user_id: number; amount: number }; ref: number | null; bonus: number }
 
 export async function approvePaymentTx(pid: number): Promise<ApprovedPayment | null> {
@@ -12,7 +12,7 @@ export async function approvePaymentTx(pid: number): Promise<ApprovedPayment | n
   return withTx((c) => applyApprovalTx(c, pid, refPercent));
 }
 
-/** هسته‌ی تأیید داخل یک تراکنش باز — پرداخت کریپتو هم از همین استفاده می‌کند */
+/** هسته‌ی تأیید داخل یک تراکنش باز — کارت‌به‌کارت و کریپتو از همین استفاده می‌کنند */
 export async function applyApprovalTx(c: PoolClient, pid: number, refPercent: number): Promise<ApprovedPayment | null> {
   const p = (
     await c.query<{ id: number; user_id: number; amount: number }>(
@@ -32,9 +32,4 @@ export async function applyApprovalTx(c: PoolClient, pid: number, refPercent: nu
     await c.query("INSERT INTO referral_earnings (referrer_id, referred_id, amount) VALUES ($1,$2,$3)", [ref, p.user_id, bonus]);
   }
   return { p, ref, bonus };
-}
-
-export async function rejectPaymentTx(pid: number): Promise<{ user_id: number } | null> {
-  const rows = await query<{ user_id: number }>("UPDATE payments SET status='rejected' WHERE id=$1 AND status='pending' RETURNING user_id", [pid]);
-  return rows[0] ?? null;
 }

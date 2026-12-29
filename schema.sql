@@ -41,7 +41,6 @@ CREATE TABLE IF NOT EXISTS payments (
     id              SERIAL PRIMARY KEY,
     user_id         BIGINT NOT NULL REFERENCES users(id),
     amount          BIGINT NOT NULL,
-    receipt_file_id TEXT,
     status          TEXT NOT NULL DEFAULT 'pending', -- pending / approved / rejected
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -329,3 +328,20 @@ CREATE TABLE IF NOT EXISTS zypher_invoices (
 );
 CREATE INDEX IF NOT EXISTS idx_zypher_pending ON zypher_invoices(status, checked_at);
 CREATE INDEX IF NOT EXISTS idx_zypher_user ON zypher_invoices(user_id, created_at);
+
+-- ── کارت‌به‌کارت خودکار (حساب بلو) ──
+CREATE TABLE IF NOT EXISTS card_invoices (
+    id          SERIAL PRIMARY KEY,
+    user_id     BIGINT NOT NULL REFERENCES users(id),
+    amount      BIGINT NOT NULL,                  -- مبلغ درخواستی (تومان)
+    pay_amount  BIGINT NOT NULL,                  -- مبلغ یکتای قابل واریز (تومان)
+    status      TEXT NOT NULL DEFAULT 'waiting',  -- waiting / paid / expired
+    bank_tx_id  TEXT UNIQUE,
+    payment_id  INT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at  TIMESTAMPTZ NOT NULL,
+    paid_at     TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_card_invoices_open ON card_invoices(status, pay_amount);
+-- تنظیمات روش قدیمی کارت‌به‌کارت (رسید + تأیید دستی)
+DELETE FROM settings WHERE key IN ('card_number', 'card_owner');

@@ -2,10 +2,7 @@ import type { Bot } from "grammy";
 import type { BotContext } from "../context";
 import { config } from "@/lib/config";
 import { query } from "@/lib/db";
-import { approvePaymentTx, rejectPaymentTx } from "@/lib/payments";
-import { alert, fmt, uid } from "../helpers";
-import { getSettings } from "@/lib/settings";
-import { codes, payerInfo, report, stamp } from "@/lib/adminGroup";
+import { uid } from "../helpers";
 
 const isAdmin = (ctx: BotContext) => config.admins.includes(uid(ctx));
 
@@ -42,52 +39,5 @@ export function registerAdmin(bot: Bot<BotContext>) {
     }
     await query("UPDATE users SET balance = balance + $1 WHERE id=$2", [Number(a), Number(u)]);
     await ctx.reply("✅ انجام شد.");
-  });
-
-  // تأیید پرداخت
-  bot.callbackQuery(/^payok:(\d+)$/, async (ctx) => {
-    if (!isAdmin(ctx)) return alert(ctx, "دسترسی ندارید");
-    const pid = Number(ctx.match[1]);
-
-    const out = await approvePaymentTx(pid);
-
-    if (!out) return alert(ctx, "قبلاً بررسی شده");
-    await ctx.editMessageCaption({ caption: `${ctx.callbackQuery.message?.caption ?? ""}\n\n✅ تأیید شد` });
-    await ctx.answerCallbackQuery();
-    void (async () =>
-      report(
-        ctx.api,
-        "finance",
-        `✅ <b>واریز تأیید شد</b> — کد <code>${codes.deposit(out.p.id)}</code>\n🕒 ${stamp()}\n` +
-          `💵 مبلغ: <b>${fmt(out.p.amount)}</b> تومان\n${await payerInfo(out.p.user_id)}\n` +
-          `👮 تأییدکننده: <code>${uid(ctx)}</code>` +
-          (out.ref && out.bonus > 0 ? `\n🎁 پورسانت معرف <code>${out.ref}</code>: ${fmt(out.bonus)} تومان` : ""),
-      ))().catch(() => {});
-    await ctx.api.sendMessage(out.p.user_id, `✅ حساب شما به مبلغ ${fmt(out.p.amount)} تومان شارژ شد.`).catch(() => {});
-    if (out.ref && out.bonus > 0) {
-      await ctx.api
-        .sendMessage(out.ref, `🎉 مبلغ ${fmt(out.bonus)} تومان پورسانت زیرمجموعه به حساب شما اضافه شد.`)
-        .catch(() => {});
-    }
-  });
-
-  // رد پرداخت
-  bot.callbackQuery(/^payno:(\d+)$/, async (ctx) => {
-    if (!isAdmin(ctx)) return alert(ctx, "دسترسی ندارید");
-    const pid = Number(ctx.match[1]);
-    const rej = await rejectPaymentTx(pid);
-    if (!rej) return alert(ctx, "قبلاً بررسی شده");
-    const rows = [rej];
-    void (async () =>
-      report(
-        ctx.api,
-        "finance",
-        `❌ <b>واریز رد شد</b> — کد <code>${codes.deposit(pid)}</code>\n🕒 ${stamp()}\n${await payerInfo(rows[0].user_id)}\n👮 ردکننده: <code>${uid(ctx)}</code>`,
-      ))().catch(() => {});
-    await ctx.editMessageCaption({ caption: `${ctx.callbackQuery.message?.caption ?? ""}\n\n❌ رد شد` });
-    await ctx.answerCallbackQuery();
-    await ctx.api
-      .sendMessage(rows[0].user_id, `❌ پرداخت #${pid} تأیید نشد. با پشتیبانی تماس بگیرید: ${(await getSettings()).support}`)
-      .catch(() => {});
   });
 }

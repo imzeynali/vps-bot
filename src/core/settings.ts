@@ -3,8 +3,8 @@ import { query } from "./db";
 
 /** تنظیمات قابل ویرایش از پنل مدیریت (مقدار دیتابیس بر env اولویت دارد) */
 export interface Settings {
-  cardNumber: string;
-  cardOwner: string;
+  bluCard: string;
+  bluOwner: string;
   support: string;
   minTopup: number;
   minBalanceToBuy: number;
@@ -12,7 +12,7 @@ export interface Settings {
   usdtRate: number;
 }
 
-export const SETTING_KEYS = ["card_number", "card_owner", "support", "min_topup", "min_balance_to_buy", "ref_percent", "usdt_rate"] as const;
+export const SETTING_KEYS = ["blu_card", "blu_owner", "support", "min_topup", "min_balance_to_buy", "ref_percent", "usdt_rate"] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
 let cache: { at: number; value: Settings } | null = null;
@@ -23,8 +23,8 @@ export async function getSettings(): Promise<Settings> {
   const m = new Map(rows.map((r) => [r.key, r.value]));
   const num = (k: string, d: number) => (m.has(k) && /^\d+$/.test(m.get(k)!) ? Number(m.get(k)) : d);
   const value: Settings = {
-    cardNumber: m.get("card_number") ?? config.cardNumber,
-    cardOwner: m.get("card_owner") ?? config.cardOwner,
+    bluCard: m.get("blu_card") ?? config.bluCard,
+    bluOwner: m.get("blu_owner") ?? config.bluOwner,
     support: m.get("support") ?? config.support,
     minTopup: num("min_topup", config.minTopup),
     minBalanceToBuy: num("min_balance_to_buy", config.minBalanceToBuy),

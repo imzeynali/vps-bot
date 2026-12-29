@@ -14,7 +14,7 @@ set -uo pipefail
 cd /tmp 2>/dev/null || true
 
 # ───────────────────────────── Settings ─────────────────────────────
-INSTALLER_VERSION="1.12.0"
+INSTALLER_VERSION="1.13.0"
 DEFAULT_REPO="YOUR_GITHUB_USERNAME/vps-bot-next"   # ← replace with your own repo
 APP_USER="vpsbot"
 INSTALL_ROOT="/opt/vps-bot"
@@ -24,6 +24,13 @@ META_FILE="$INSTALL_ROOT/install.conf"
 BACKUP_DIR="$INSTALL_ROOT/backups"
 SERVICE="vpsbot"
 BILLING="vpsbot-billing"
+BLU_SERVICE="vpsbot-blu"
+BLU_USER_SYS="vpsblu"
+BLU_HOME="/opt/vps-blu"            # code (root-owned)
+BLU_DATA="/var/lib/vps-blu"        # bank session (vpsblu only)
+BLU_ENV="/etc/vps-blu.env"
+BLU_REPO="https://github.com/ErfanRayan2/blu-api.git"
+BLU_COMMIT="161b26946be9a974438a360f363fd89c7a4c5339"  # pinned: review before changing
 NGINX_CONF="/etc/nginx/sites-available/vpsbot.conf"
 NGINX_LINK="/etc/nginx/sites-enabled/vpsbot.conf"
 DB_NAME="vpsbot"
@@ -306,8 +313,6 @@ APP_URL="https://${DOMAIN}"
 DATABASE_URL="postgresql://${DB_USER}:${DB_PASS}@127.0.0.1:5432/${DB_NAME}"
 ADMIN_IDS="${ADMIN_IDS}"
 SUPPORT_USERNAME="${SUPPORT}"
-CARD_NUMBER="${CARD_NUMBER}"
-CARD_OWNER="${CARD_OWNER}"
 MIN_TOPUP="${MIN_TOPUP}"
 MIN_BALANCE_TO_BUY="${MIN_BALANCE}"
 REF_PERCENT="${REF_PERCENT}"
@@ -1056,6 +1061,105 @@ do_virt() {
 }
 
 # ───────────────────────────── Install flow ─────────────────────────────
+# ───────────────────────────── Card-to-card (Blu Bank) ─────────────────────────────
+blu_env_get() { grep -m1 "^$1=" "$BLU_ENV" 2>/dev/null | cut -d= -f2- | sed 's/^"//;s/"$//'; }
+blu_configured() { [[ -f "/etc/systemd/system/${BLU_SERVICE}.service" && -n "$(env_get BLU_API_KEY)" ]]; }
+# Runs the bridge as the isolated bank user with the settings from $BLU_ENV
+blu_run() {
+  (
+    set -a; . "$BLU_ENV"; set +a
+    cd "$BLU_HOME" && runuser -u "$BLU_USER_SYS" -- "$(command -v node)" bridge.js "$@"
+  )
+}
+
+step_blu_install() {
+  id -u "$BLU_USER_SYS" >/dev/null 2>&1 || useradd --system --home-dir "$BLU_DATA" --shell /usr/sbin/nologin "$BLU_USER_SYS" || return 1
+  install -d -m 700 -o "$BLU_USER_SYS" -g "$BLU_USER_SYS" "$BLU_DATA" || return 1
+  install -d -m 755 "$BLU_HOME" "$BLU_HOME/blu-api" || return 1
+  local d="$BLU_HOME/blu-api"
+  [[ -d "$d/.git" ]] || git -C "$d" init -q || return 1
+  git -C "$d" fetch -q --depth 1 "$BLU_REPO" "$BLU_COMMIT" || return 1
+  git -C "$d" checkout -q --force FETCH_HEAD || return 1
+  ( cd "$d" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund ${VPSBOT_NPM_REGISTRY:+--registry="$VPSBOT_NPM_REGISTRY"} ) || return 1
+  install -m 644 "$APP_DIR/blu/bridge.js" "$BLU_HOME/bridge.js" || return 1
+  chmod -R a+rX "$BLU_HOME"
+}
+
+step_blu_service() {
+  cat >"/etc/systemd/system/${BLU_SERVICE}.service" <<EOF
+[Unit]
+Description=VPS Bot - Blu Bank read-only bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=${BLU_USER_SYS}
+WorkingDirectory=${BLU_HOME}
+EnvironmentFile=${BLU_ENV}
+ExecStart=$(command -v node) ${BLU_HOME}/bridge.js serve
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=${BLU_DATA}
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable "${BLU_SERVICE}.service" && systemctl restart "${BLU_SERVICE}.service"
+}
+
+blu_setup() {
+  local card owner proxy account key port user pass
+  info "Needs: a Blu Bank account (card number, owner name, app username and password, the phone for the SMS code)."
+  info "Type these here on the server only. They are stored in ${BLU_DATA} (readable by ${BLU_USER_SYS} and root)."
+  prompt card    "Blu card number (16 digits)" "$(env_get BLU_CARD_NUMBER)" '^([0-9]{4}-?){4}$' "16 digits."
+  prompt owner   "Card owner name"             "$(env_get BLU_CARD_OWNER)"  '.+' "Cannot be empty."
+  info "The bank only answers from Iran. If this server is outside Iran, enter a proxy that exits in Iran."
+  prompt proxy   "Proxy, e.g. socks5h://user:pass@host:1080 (empty = direct)" "$(blu_env_get BLU_PROXY)" '^((socks5h?|https?)://[^ ]+)?$' "Start with socks5h:// or http://"
+  prompt account "Blu account number (empty = main personal account)" "$(blu_env_get BLU_ACCOUNT)" '^[0-9]*$' "Digits only."
+
+  run_step "Installing the Blu bridge (pinned blu-api)" step_blu_install || return 1
+
+  key="$(env_get BLU_API_KEY)"; [[ ${#key} -ge 16 ]] || key="$(openssl rand -hex 24)"
+  port="$(blu_env_get PORT)"
+  if [[ -z "$port" ]]; then port=8088; while port_in_use "$port" || [[ "$port" == "$PORT" ]]; do port=$((port + 1)); done; fi
+  ( umask 077; cat >"$BLU_ENV" <<EOF
+BLU_PROXY="${proxy}"
+BLU_ACCOUNT="${account}"
+BLU_API_KEY="${key}"
+BLU_DATA_DIR="${BLU_DATA}"
+BLU_API_DIR="${BLU_HOME}/blu-api"
+PORT="${port}"
+EOF
+  )
+  env_set BLU_CARD_NUMBER "$card"; env_set BLU_CARD_OWNER "$owner"
+  env_set BLU_API_URL "http://127.0.0.1:${port}"; env_put BLU_API_KEY "$key"
+  chown "$APP_USER":"$APP_USER" "$ENV_FILE"; chmod 600 "$ENV_FILE"
+
+  if confirm "Log in to Blu now? (answer n to keep the current login)" y; then
+    prompt user "Blu username" "" '.+' "Cannot be empty."
+    printf "  ${CYN}?${R} Blu password (hidden): "; IFS= read -rs pass </dev/tty || return 1; printf '\n'
+    if ! ( export BLU_USER="$user" BLU_PASS="$pass"; blu_run login </dev/tty ); then
+      err "Login failed. Card-to-card will not work until you run: vpsbot blu"; return 1
+    fi
+  fi
+  run_step "Starting the Blu bridge service" step_blu_service || return 1
+}
+
+do_blu() {
+  need_root
+  is_installed || { err "Not installed."; return 1; }
+  load_meta
+  section "Card-to-card (Blu Bank)"
+  blu_setup || return 1
+  systemctl restart "$SERVICE" && ok "Saved and restarted."
+}
+
 do_install() {
   need_root; check_os
   banner
@@ -1113,8 +1217,6 @@ do_install() {
   prompt SSL_EMAIL      "E-mail for SSL notices (optional)" "" '^([^@ ]+@[^@ ]+\.[^@ ]+)?$' "Enter a valid e-mail or leave empty."
   prompt SUPPORT        "Support username"        "@support" '^@?[A-Za-z0-9_]{3,}$' "Example: @my_support"
   [[ "$SUPPORT" == @* ]] || SUPPORT="@${SUPPORT}"
-  prompt CARD_NUMBER    "Bank card number"        "6037-0000-0000-0000" '^[0-9-]{8,25}$' "Digits and dashes only."
-  prompt CARD_OWNER     "Card owner name"         "Card Owner" '.+' "Cannot be empty."
   prompt MIN_TOPUP      "Minimum top-up (Toman)"  "10000"  '^[0-9]+$' "Numbers only."
   prompt MIN_BALANCE    "Minimum balance to buy (Toman)" "100000" '^[0-9]+$' "Numbers only."
   prompt REF_PERCENT    "Referral commission (%)" "10"     '^[0-9]{1,2}$' "A number between 0 and 99."
@@ -1232,6 +1334,11 @@ do_install() {
       || warn "Could not reach Virtualizor — check URL/API keys: ${B}vpsbot → Bot settings${R}"
   fi
 
+  section "Card-to-card (Blu Bank)"
+  if confirm "Set up automatic card-to-card top-up now?" y; then
+    blu_setup && systemctl restart "$SERVICE" || warn "Finish it later with: ${B}vpsbot blu${R}"
+  fi
+
   section "Done"
   printf "  ${GRN}${B}✔ Installation complete!${R}\n\n"
   printf "  ${B}Bot${R}       %s\n" "${bot_user:+https://t.me/$bot_user}"
@@ -1312,7 +1419,16 @@ do_update() {
       VPSBOT_UPDATE_FROM="$old" exec bash "$APP_DIR/install.sh" update
     fi
   fi
+  # Manual receipt approval no longer exists: unreviewed receipts must be handled before the restart
+  local pend
+  pend="$(runuser -u postgres -- psql -d "$DB_NAME" -tAc "SELECT count(*) FROM payments WHERE status='pending' AND receipt_file_id IS NOT NULL" 2>/dev/null || true)"
+  if [[ "$pend" =~ ^[1-9][0-9]*$ ]]; then
+    warn "${pend} card receipt(s) are still waiting for approval. After this update they can no longer be approved."
+    warn "Approve or reject them in the bot or web panel now (still the old version), then continue."
+    confirm "Continue the update?" n || { info "Stopped. Run 'vpsbot update' again when done."; return 1; }
+  fi
   run_step "Fixing file permissions"        fix_perms
+  sed -i '/^CARD_NUMBER=/d;/^CARD_OWNER=/d' "$ENV_FILE"
   run_step "Installing dependencies"        step_npm_install || return 1
   run_step "Applying database migrations"   step_migrate     || return 1
   if cgi_configured; then
@@ -1340,6 +1456,12 @@ do_update() {
   fi
   [[ "$asked" == 1 ]] || ask_missing_credentials
   run_step "Building the application"       step_build       || return 1
+  if blu_configured; then
+    run_step "Updating the Blu bridge"      step_blu_install || warn "Blu bridge update failed (see $LOG_FILE)."
+    run_step "Restarting the Blu bridge"    step_blu_service || warn "Run: vpsbot blu"
+  elif confirm "Card-to-card is now automatic (Blu Bank). Set it up now?" y; then
+    blu_setup || warn "Finish it later with: ${B}vpsbot blu${R}"
+  fi
   run_step "Restarting the bot"             systemctl restart "$SERVICE" || return 1
   run_step "Refreshing the 'vpsbot' command" step_command
   if zypher_configured; then zypher_next_steps; fi
@@ -1408,8 +1530,8 @@ settings_menu() {
   need_root
   is_installed || { err "Not installed."; pause; return; }
   load_meta
-  local keys=(BOT_TOKEN ADMIN_IDS SUPPORT_USERNAME CARD_NUMBER CARD_OWNER MIN_TOPUP MIN_BALANCE_TO_BUY REF_PERCENT VIRT_URL VIRT_API_KEY VIRT_API_PASS VIRT_INSECURE_TLS VIRT_USER_PREFIX VIRT_USER_DOMAIN VIRT_USER_START VPS_HOSTNAME_TEMPLATE CGI_AUTH_URL CGI_APP_CRED_ID CGI_APP_CRED_SECRET CGI_SECURITY_GROUP CGI_REGION CGI_REGION_MAP H3C_AUTH_URL H3C_USERNAME H3C_PASSWORD H3C_PROJECT H3C_USER_DOMAIN H3C_PROJECT_DOMAIN H3C_REGION_MAP H3C_NETWORK H3C_SECURITY_GROUP H3C_VOLUME_TYPE H3C_PRICES VIRTUA_API_KEY VIRTUA_PROJECT VIRTUA_PASSWORD_FIELD VIRTUA_PRICES UPCLOUD_TOKEN UPCLOUD_ZONES UPCLOUD_PASSWORD_MODE UPCLOUD_PRICES XZ_API_KEY XZ_SIGNING_SECRET XZ_LOCATIONS XZ_PRICES ZOHAL_TOKEN ZYPHER_API_KEY ZYPHER_API_SECRET)
-  local labels=("Bot token" "Admin IDs" "Support username" "Card number" "Card owner" "Minimum top-up" "Minimum balance to buy" "Referral percent" "Virtualizor URL" "Virtualizor API key" "Virtualizor API pass" "Self-signed SSL (1/0)" "Panel user e-mail prefix" "Panel user e-mail domain" "First user number" "VPS hostname template" "CGI Keystone URL" "CGI credential ID" "CGI credential secret" "CGI security group" "CGI default region" "CGI location→region map" "3HCloud Keystone URL template ({code})" "3HCloud API username" "3HCloud API password" "3HCloud project" "3HCloud user domain" "3HCloud project domain" "3HCloud location→region map" "3HCloud public network" "3HCloud security group" "3HCloud disk type" "3HCloud flavor prices" "Virtua API key" "Virtua project UUID" "Virtua password field" "Virtua offer prices" "UpCloud API token" "UpCloud zones" "UpCloud password mode" "UpCloud plan prices" "X-Zone API key" "X-Zone signing secret" "X-Zone locations" "X-Zone plan prices" "Zohal API token" "Zypher API key" "Zypher API secret")
+  local keys=(BOT_TOKEN ADMIN_IDS SUPPORT_USERNAME BLU_CARD_NUMBER BLU_CARD_OWNER MIN_TOPUP MIN_BALANCE_TO_BUY REF_PERCENT VIRT_URL VIRT_API_KEY VIRT_API_PASS VIRT_INSECURE_TLS VIRT_USER_PREFIX VIRT_USER_DOMAIN VIRT_USER_START VPS_HOSTNAME_TEMPLATE CGI_AUTH_URL CGI_APP_CRED_ID CGI_APP_CRED_SECRET CGI_SECURITY_GROUP CGI_REGION CGI_REGION_MAP H3C_AUTH_URL H3C_USERNAME H3C_PASSWORD H3C_PROJECT H3C_USER_DOMAIN H3C_PROJECT_DOMAIN H3C_REGION_MAP H3C_NETWORK H3C_SECURITY_GROUP H3C_VOLUME_TYPE H3C_PRICES VIRTUA_API_KEY VIRTUA_PROJECT VIRTUA_PASSWORD_FIELD VIRTUA_PRICES UPCLOUD_TOKEN UPCLOUD_ZONES UPCLOUD_PASSWORD_MODE UPCLOUD_PRICES XZ_API_KEY XZ_SIGNING_SECRET XZ_LOCATIONS XZ_PRICES ZOHAL_TOKEN ZYPHER_API_KEY ZYPHER_API_SECRET)
+  local labels=("Bot token" "Admin IDs" "Support username" "Blu card number" "Blu card owner" "Minimum top-up" "Minimum balance to buy" "Referral percent" "Virtualizor URL" "Virtualizor API key" "Virtualizor API pass" "Self-signed SSL (1/0)" "Panel user e-mail prefix" "Panel user e-mail domain" "First user number" "VPS hostname template" "CGI Keystone URL" "CGI credential ID" "CGI credential secret" "CGI security group" "CGI default region" "CGI location→region map" "3HCloud Keystone URL template ({code})" "3HCloud API username" "3HCloud API password" "3HCloud project" "3HCloud user domain" "3HCloud project domain" "3HCloud location→region map" "3HCloud public network" "3HCloud security group" "3HCloud disk type" "3HCloud flavor prices" "Virtua API key" "Virtua project UUID" "Virtua password field" "Virtua offer prices" "UpCloud API token" "UpCloud zones" "UpCloud password mode" "UpCloud plan prices" "X-Zone API key" "X-Zone signing secret" "X-Zone locations" "X-Zone plan prices" "Zohal API token" "Zypher API key" "Zypher API secret")
   while true; do
     banner; section "Bot settings"
     local i v
@@ -1420,6 +1542,7 @@ settings_menu() {
       printf "   ${CYN}%d${R}  %-24s ${D}%s${R}\n" "$((i + 1))" "${labels[$i]}" "$v"
     done
     printf "   ${CYN}e${R}  Edit .env.local in nano\n"
+    printf "   ${CYN}b${R}  Card-to-card wizard (Blu Bank card, proxy, login)\n"
     printf "   ${CYN}v${R}  Test Virtualizor connection / list node & OS IDs\n"
     printf "   ${CYN}x${R}  X-ZoneServers wizard (read account & limits, import catalog, live test)\n"
     printf "   ${CYN}p${R}  UpCloud wizard (read account, import catalog, live test)\n"
@@ -1441,6 +1564,7 @@ settings_menu() {
         pause ;;
       e|E) command -v nano >/dev/null || apt-get install -y nano >/dev/null 2>&1
          nano "$ENV_FILE"; systemctl restart "$SERVICE" && ok "Restarted."; pause ;;
+      b|B) do_blu; pause ;;
       v|V) do_virt; pause ;;
       c|C) do_cgi; pause ;;
       h|H) do_h3c; pause ;;
@@ -1473,6 +1597,10 @@ do_uninstall() {
   tg_api deleteWebhook >/dev/null 2>&1 || true
   run_step "Stopping services" bash -c "systemctl disable --now ${SERVICE}.service ${BILLING}.timer 2>/dev/null; true"
   run_step "Removing service files" bash -c "rm -f /etc/systemd/system/${SERVICE}.service /etc/systemd/system/${BILLING}.service /etc/systemd/system/${BILLING}.timer; systemctl daemon-reload"
+  if [[ -f "$BLU_ENV" ]]; then
+    blu_run logout >/dev/null 2>&1 || warn "Could not log out of Blu; end the session from the Blu app."
+    run_step "Removing the Blu bridge" bash -c "systemctl disable --now ${BLU_SERVICE}.service 2>/dev/null; rm -rf '$BLU_HOME' '$BLU_DATA' '$BLU_ENV' '/etc/systemd/system/${BLU_SERVICE}.service'; userdel '$BLU_USER_SYS' 2>/dev/null; systemctl daemon-reload; true"
+  fi
   run_step "Removing nginx site" bash -c "rm -f '$NGINX_LINK' '$NGINX_CONF'; nginx -t && systemctl reload nginx; true"
   if [[ "$drop_db" == y ]]; then
     run_step "Dropping database" bash -c "runuser -u postgres -- psql -c 'DROP DATABASE IF EXISTS ${DB_NAME}'; runuser -u postgres -- psql -c 'DROP ROLE IF EXISTS ${DB_USER}'"
@@ -1542,6 +1670,7 @@ Usage: vpsbot [command]
   xzone          X-ZoneServers wizard: read account & limits, catalog import, live test
   zohal          set or replace the Zohal API token (identity check for Iran servers)
   zypher         set or replace ZYPHER_API_KEY / ZYPHER_API_SECRET (crypto payments)
+  blu            card-to-card wizard (Blu Bank card, proxy, login)
   backup         dump the database to ${BACKUP_DIR}
   uninstall      remove the bot
 EOF
@@ -1570,6 +1699,7 @@ case "${1:-menu}" in
   xzone)          do_xzone ;;
   zohal)          do_zohal ;;
   zypher)         do_zypher ;;
+  blu)            do_blu ;;
   backup)         do_backup ;;
   uninstall)      do_uninstall ;;
   -h|--help|help) usage ;;

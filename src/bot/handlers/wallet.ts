@@ -1,13 +1,13 @@
 import { InlineKeyboard } from "grammy";
 import type { Bot } from "grammy";
 import type { BotContext } from "../context";
-import { config, TERMS } from "@/lib/config";
+import { TERMS } from "@/lib/config";
 import { query, queryOne } from "@/lib/db";
 import { getState, setState } from "@/lib/state";
 import { esc, fmt, normalizeDigits, show, uid } from "../helpers";
-import { backKb, mainMenu } from "../keyboards";
+import { backKb } from "../keyboards";
 import { getSettings } from "@/lib/settings";
-import { codes, payerInfo, reportPhoto, stamp } from "@/lib/adminGroup";
+import { INVOICE_MINUTES, bluCardReady, cardInvoiceStatus, createCardInvoice, reconcileCards } from "@/lib/bluCard";
 import { createCryptoTopup, settleInvoice, type SettleResult } from "@/lib/cryptoPay";
 import { alert } from "../helpers";
 
@@ -94,17 +94,37 @@ export function registerWallet(bot: Bot<BotContext>) {
   bot.callbackQuery("pay:zibal", (ctx) => alert(ctx, "درگاه زیبال به‌زودی فعال می‌شود."));
 
   bot.callbackQuery("pay:card", async (ctx) => {
-    const amount = await pendingAmount(uid(ctx));
+    const id = uid(ctx);
+    const amount = await pendingAmount(id);
     if (!amount) return alert(ctx, EXPIRED);
+    if (!(await bluCardReady())) return alert(ctx, "کارت‌به‌کارت فعلاً در دسترس نیست؛ روش دیگری انتخاب کنید.");
+    const inv = await createCardInvoice(id, amount);
+    if ("error" in inv) return alert(ctx, inv.error);
+    await setState(id, null);
     const S = await getSettings();
-    await setState(uid(ctx), "topup_receipt", { amount });
     await show(
       ctx,
-      `مبلغ <b>${fmt(amount)}</b> تومان را به کارت زیر واریز کنید:\n\n` +
-        `<code>${esc(S.cardNumber)}</code>\nبه نام: ${esc(S.cardOwner)}\n\n` +
-        `سپس <b>عکس رسید</b> را همین‌جا بفرستید.`,
-      backKb(),
+      `💳 <b>کارت به کارت</b>\n\nدقیقاً این مبلغ را واریز کنید:\n<code>${fmt(inv.payAmount)}</code> تومان\n` +
+        `(<code>${Number(inv.payAmount) * 10}</code> ریال)\n\nبه کارت:\n<code>${esc(S.bluCard)}</code>\nبه نام: ${esc(S.bluOwner)}\n\n` +
+        `⚠️ چند تومان آخر برای شناسایی واریز شماست؛ مبلغ را گرد نکنید. همین مبلغ کامل به کیف پول شما اضافه می‌شود.\n` +
+        `⏱ مهلت: ${INVOICE_MINUTES} دقیقه. تأیید خودکار است و نیازی به ارسال رسید نیست.`,
+      new InlineKeyboard().text("🔄 بررسی واریز", `ccheck:${inv.id}`).row().text("➡️ بازگشت", "account"),
     );
+  });
+
+  bot.callbackQuery(/^ccheck:(\d{1,9})$/, async (ctx) => {
+    const invId = Number(ctx.match[1]);
+    let row = await cardInvoiceStatus(invId, uid(ctx));
+    if (!row) return alert(ctx, "درخواست پیدا نشد.");
+    let failed = false;
+    if (row.status === "waiting") {
+      await reconcileCards(ctx.api).catch((e) => ((failed = true), console.error("card check failed", e)));
+      row = (await cardInvoiceStatus(invId, uid(ctx)))!;
+    }
+    if (row.status === "paid") return alert(ctx, "✅ واریز تأیید شده و حساب شما شارژ شده است.");
+    if (failed) return alert(ctx, "ارتباط با بانک برقرار نشد؛ چند دقیقه دیگر دوباره بررسی کنید.");
+    if (row.expired) return alert(ctx, "⌛️ مهلت تمام شده است. اگر واریز کرده‌اید به پشتیبانی پیام دهید.");
+    await alert(ctx, "⏳ هنوز واریزی با این مبلغ دیده نشده؛ کمی بعد دوباره بررسی کنید.");
   });
 
   bot.callbackQuery("pay:crypto", async (ctx) => {
@@ -145,48 +165,5 @@ export function registerWallet(bot: Bot<BotContext>) {
     if (!row?.invoice_id) return alert(ctx, STATUS.unknown);
     const r = await settleInvoice(ctx.api, row.invoice_id).catch((e) => (console.error("zypher check failed", e), null));
     await alert(ctx, r ? STATUS[r] : "بررسی ممکن نشد. کمی بعد دوباره امتحان کنید.");
-  });
-
-  bot.on("message:photo", async (ctx) => {
-    const id = uid(ctx);
-    const st = await getState(id);
-    if (st.state !== "topup_receipt") return;
-
-    const amount = Number(st.data?.amount);
-    if (!Number.isFinite(amount) || amount <= 0) return setState(id, null);
-
-    // ادعای اتمیک رسید: دو عکس هم‌زمان (آلبوم) نباید دو درخواست پرداخت بسازد
-    const claimed = await queryOne("UPDATE users SET state=NULL WHERE id=$1 AND state='topup_receipt' RETURNING id", [id]);
-    if (!claimed) return;
-
-    const fileId = ctx.message.photo[ctx.message.photo.length - 1].file_id;
-    const pay = await queryOne<{ id: number }>(
-      "INSERT INTO payments (user_id, amount, receipt_file_id) VALUES ($1,$2,$3) RETURNING id",
-      [id, amount, fileId],
-    );
-    await setState(id, null);
-    await ctx.reply("✅ رسید ثبت شد. پس از تأیید ادمین، حساب شما شارژ می‌شود.", { reply_markup: mainMenu(id) });
-
-    void (async () =>
-      reportPhoto(
-        ctx.api,
-        "finance",
-        fileId,
-        `💳 <b>درخواست واریز</b> — کد <code>${codes.deposit(pay!.id)}</code>\n🕒 ${stamp()}\n` +
-          `💵 مبلغ: <b>${fmt(amount)}</b> تومان\n${await payerInfo(id)}\n⏳ وضعیت: در انتظار تأیید`,
-      ))().catch(() => {});
-
-    const kb = new InlineKeyboard().text("✅ تأیید", `payok:${pay!.id}`).text("❌ رد", `payno:${pay!.id}`);
-    for (const admin of config.admins) {
-      await ctx.api
-        .sendPhoto(admin, fileId, {
-          caption:
-            `💳 پرداخت #${pay!.id}\nکاربر: <code>${id}</code> (@${esc(ctx.from?.username)})\n` +
-            `مبلغ: ${fmt(amount)} تومان`,
-          parse_mode: "HTML",
-          reply_markup: kb,
-        })
-        .catch((e) => console.error("notify admin failed", e));
-    }
   });
 }

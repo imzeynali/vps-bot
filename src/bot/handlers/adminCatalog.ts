@@ -181,8 +181,8 @@ async function osList() {
 
 // ───────────────────────── تنظیمات ربات ─────────────────────────
 const SETTINGS: { key: SettingKey; label: string; kind: "text" | "int" | "support" | "card" | "percent" }[] = [
-  { key: "card_number", label: "شماره کارت", kind: "card" },
-  { key: "card_owner", label: "نام صاحب کارت", kind: "text" },
+  { key: "blu_card", label: "شماره کارت بلو", kind: "card" },
+  { key: "blu_owner", label: "نام صاحب کارت", kind: "text" },
   { key: "support", label: "یوزرنیم پشتیبانی", kind: "support" },
   { key: "min_topup", label: "حداقل شارژ (تومان)", kind: "int" },
   { key: "min_balance_to_buy", label: "حداقل موجودی برای خرید (تومان)", kind: "int" },
@@ -193,8 +193,8 @@ const SETTINGS: { key: SettingKey; label: string; kind: "text" | "int" | "suppor
 async function settingsView() {
   const S = await getSettings();
   const vals: Record<SettingKey, string> = {
-    card_number: S.cardNumber,
-    card_owner: S.cardOwner,
+    blu_card: S.bluCard,
+    blu_owner: S.bluOwner,
     support: S.support,
     min_topup: fmt(S.minTopup),
     min_balance_to_buy: fmt(S.minBalanceToBuy),

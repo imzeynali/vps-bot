@@ -12,8 +12,13 @@ const baseConfig = {
     .map((x) => Number(x.trim()))
     .filter((x) => Number.isInteger(x) && x > 0),
   support: process.env.SUPPORT_USERNAME ?? "@support",
-  cardNumber: process.env.CARD_NUMBER ?? "6037-0000-0000-0000",
-  cardOwner: process.env.CARD_OWNER ?? "نام صاحب کارت",
+  // ── کارت‌به‌کارت خودکار (حساب بلو) ──
+  blu: {
+    apiUrl: (process.env.BLU_API_URL || "http://127.0.0.1:8088").trim().replace(/\/+$/, ""),
+    apiKey: (process.env.BLU_API_KEY ?? "").trim(),
+  },
+  bluCard: process.env.BLU_CARD_NUMBER ?? "",
+  bluOwner: process.env.BLU_CARD_OWNER ?? "",
   minTopup: num(process.env.MIN_TOPUP, 10000),
   minBalanceToBuy: num(process.env.MIN_BALANCE_TO_BUY, 100000),
   refPercent: num(process.env.REF_PERCENT, 10),

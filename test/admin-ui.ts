@@ -166,14 +166,14 @@ async function main() {
   // ── تنظیمات
   await cb("adm:set");
   assert.match(lastText(), /شماره کارت/);
-  await cb("adm:se:0"); await say("6037-9999-1111-2222");
+  await cb("adm:se:0"); await say("6219-8610-1111-2222");
   await cb("adm:se:1"); await say("Mehdi Z");
   await cb("adm:se:2"); await say("tetasupport");
   await cb("adm:se:3"); await say("۱۵۰۰۰۰");
   await cb("adm:se:4"); await say("180000");
   await cb("adm:se:5"); await say("12");
   const S = await getSettings();
-  assert.deepEqual([S.cardNumber, S.cardOwner, S.support, S.minTopup, S.minBalanceToBuy, S.refPercent], ["6037-9999-1111-2222", "Mehdi Z", "@tetasupport", 150000, 180000, 12]);
+  assert.deepEqual([S.bluCard, S.bluOwner, S.support, S.minTopup, S.minBalanceToBuy, S.refPercent], ["6219-8610-1111-2222", "Mehdi Z", "@tetasupport", 150000, 180000, 12]);
   await cb("adm:se:5"); await say("150"); // خارج از محدوده
   assert.match(lastText(), /۰ تا ۹۹/);
   assert.equal((await getSettings()).refPercent, 12);
@@ -186,8 +186,9 @@ async function main() {
   await cb("topup", 901);
   assert.match(lastText(), /150,000/);
   await say("200000", 901);
+  (await import("../src/core/config")).config.blu.apiKey = "test-key-0123456789";
   await cb("pay:card", 901);
-  assert.match(lastText(), /6037-9999-1111-2222/);
+  assert.match(lastText(), /6219-8610-1111-2222/);
   console.log("✔ bot messages use DB settings");
 
   // دستورهای قدیمی هم هنوز کار می‌کنند

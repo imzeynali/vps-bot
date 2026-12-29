@@ -117,20 +117,6 @@ export async function report(api: Api, topic: Topic, html: string, extra: Record
   }
 }
 
-/** ارسال عکس (رسید) به تاپیک مالی */
-export async function reportPhoto(api: Api, topic: Topic, fileId: string, caption: string): Promise<boolean> {
-  try {
-    const g = await getGroup();
-    if (!g.chatId) return false;
-    const thread = g.topics[topic] ?? (await recreateTopic(api, g.chatId, topic));
-    await api.sendPhoto(g.chatId, fileId, { caption: caption.slice(0, 1000), parse_mode: "HTML", message_thread_id: thread });
-    return true;
-  } catch (e) {
-    console.error("adminGroup.reportPhoto failed:", errText(e));
-    return false;
-  }
-}
-
 async function recreateTopic(api: Api, chatId: number, topic: Topic): Promise<number> {
   const created = await api.createForumTopic(chatId, `${TOPICS[topic].icon} ${TOPICS[topic].title}`);
   await setKV(TOPICS[topic].key, String(created.message_thread_id));
