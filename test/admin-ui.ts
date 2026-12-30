@@ -54,11 +54,11 @@ async function main() {
     } as any);
   };
   const lastText = () => {
-    const m = [...out].reverse().find((o) => o.method === "sendMessage" || o.method === "editMessageText");
-    return (m?.payload.text as string) ?? "";
+    const m = [...out].reverse().find((o) => o.method === "sendMessage" || o.method === "editMessageText" || o.method === "sendPhoto");
+    return (m?.payload.text ?? m?.payload.caption ?? "") as string;
   };
   const lastKb = () => {
-    const m = [...out].reverse().find((o) => o.method === "sendMessage" || o.method === "editMessageText");
+    const m = [...out].reverse().find((o) => o.method === "sendMessage" || o.method === "editMessageText" || o.method === "sendPhoto");
     return JSON.stringify(m?.payload.reply_markup ?? {});
   };
   const toast = () => out.find((o) => o.method === "answerCallbackQuery")?.payload.text as string | undefined;

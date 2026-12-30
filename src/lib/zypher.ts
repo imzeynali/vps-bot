@@ -35,8 +35,11 @@ async function call<T>(method: "GET" | "POST", path: string, body = ""): Promise
   return (await res.json()) as T;
 }
 
+/** مهلت پرداخت فاکتور کریپتو */
+export const INVOICE_SECONDS = 3600;
+
 export const createInvoice = (i: { fiatAmount: string; orderId: string }) =>
-  call<ZypherInvoice>("POST", "/v1/invoice", JSON.stringify({ fiatAmount: i.fiatAmount, fiatCurrency: "USD", orderId: i.orderId, expiresIn: 3600 }));
+  call<ZypherInvoice>("POST", "/v1/invoice", JSON.stringify({ fiatAmount: i.fiatAmount, fiatCurrency: "USD", orderId: i.orderId, expiresIn: INVOICE_SECONDS }));
 
 export const getInvoice = (id: string) => call<ZypherInvoice>("GET", `/v1/invoice/${encodeURIComponent(id)}`);
 

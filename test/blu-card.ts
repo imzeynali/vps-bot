@@ -19,7 +19,8 @@ async function main() {
   });
   const { query, queryOne, pool } = await import("../src/lib/db");
   const { createCardInvoice, reconcileCards } = await import("../src/lib/bluCard");
-  const api = { sendMessage: async () => ({}) } as any;
+  const sent: { to: number; caption: string }[] = [];
+  const api = { sendMessage: async () => ({}), sendPhoto: async (to: number, _f: unknown, o: { caption: string }) => void sent.push({ to, caption: o.caption }) } as any;
 
   const ids = [9801, 9802];
   await query("DELETE FROM card_invoices WHERE user_id = ANY($1)", [ids]);
@@ -57,7 +58,9 @@ async function main() {
   assert.equal(await reconcileCards(api), 0);
   assert.equal(await bal(9801), Number(a.payAmount));
   assert.equal(await bal(9802), 0);
-  console.log("✔ credited exactly once");
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0]!.to === 9801 && sent[0]!.caption.includes("پرداخت شده") && /CL-\w{4}-\w{4}/.test(sent[0]!.caption));
+  console.log("✔ credited exactly once, paid invoice photo sent");
 
   down = true;
   await assert.rejects(reconcileCards(api));

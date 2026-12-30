@@ -7,6 +7,7 @@ import { getState, setState } from "@/lib/state";
 import { esc, fmt, normalizeDigits, show, uid } from "../helpers";
 import { backKb } from "../keyboards";
 import { getSettings } from "@/lib/settings";
+import { sendReceipt } from "@/lib/receipt";
 import { bluCardReady, cardInvoiceStatus, reconcileCards } from "@/lib/bluCard";
 import { passesKyc } from "@/lib/identity";
 import { showCardInvoice } from "../cardPay";
@@ -134,13 +135,19 @@ export function registerWallet(bot: Bot<BotContext>) {
       await setState(id, "topup_method", { amount }); // کاربر می‌تواند روش دیگری انتخاب کند
       return alert(ctx, r.error);
     }
-    await show(
-      ctx,
-      `🪙 <b>پرداخت با کریپتو</b>\n\nمبلغ شارژ: <b>${fmt(amount)}</b> تومان\nمعادل: <b>${r.usd}</b> دلار\n\n` +
-        `ارز و شبکه را در صفحه‌ی پرداخت انتخاب کنید و دقیقاً مبلغ نمایش‌داده‌شده را بفرستید (کارمزد شبکه ممکن است اضافه شود). ` +
-        `مهلت پرداخت یک ساعت است و حساب پس از تأیید شبکه خودکار شارژ می‌شود.`,
-      new InlineKeyboard().url("🔗 رفتن به صفحه‌ی پرداخت", r.url).row().text("🔄 بررسی پرداخت", `zcheck:${r.id}`).row().text("➡️ بازگشت", "account"),
+    await ctx.answerCallbackQuery().catch(() => {});
+    await sendReceipt(
+      ctx.api,
+      ctx.chat!.id,
+      { kind: "crypto", id: r.id, amount, usd: r.usd, createdAt: r.createdAt, expiresAt: r.expiresAt },
+      {
+        extra:
+          `در صفحه‌ی پرداخت ارز و شبکه را انتخاب کنید و دقیقاً مبلغ نمایش‌داده‌شده را بفرستید (کارمزد شبکه ممکن است اضافه شود). ` +
+          `حساب پس از تأیید شبکه خودکار شارژ می‌شود.`,
+        keyboard: new InlineKeyboard().url("🔗 رفتن به صفحه‌ی پرداخت", r.url).row().text("🔄 بررسی پرداخت", `zcheck:${r.id}`).row().text("➡️ بازگشت", "account"),
+      },
     );
+    await ctx.deleteMessage().catch(() => {});
   });
 
   const STATUS: Record<SettleResult, string> = {

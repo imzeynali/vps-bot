@@ -9,20 +9,21 @@ import { config } from "./config";
 import { query, queryOne, withTx } from "./db";
 import { applyApprovalTx, type ApprovedPayment } from "./payments";
 import { getSettings } from "./settings";
+import { invoiceNo, sendReceipt } from "./receipt";
 import { codes, payerInfo, report, reportError, stamp } from "./adminGroup";
 
 export const INVOICE_MINUTES = 30;
 const fmt = (x: number) => Number(x).toLocaleString("en-US");
 
 export interface Deposit { id: string; rial: number; at: number; type?: string }
-export interface CardInvoice { id: number; userId: number; amount: number; payAmount: number; expiresAt: Date }
+export interface CardInvoice { id: number; userId: number; amount: number; payAmount: number; createdAt: Date; expiresAt: Date }
 
 export async function bluCardReady(): Promise<boolean> {
   const S = await getSettings();
   return Boolean(config.blu.apiKey && S.bluCard.replace(/\D/g, "").length === 16);
 }
 
-const COLS = `id, user_id AS "userId", amount, pay_amount AS "payAmount", expires_at AS "expiresAt"`;
+const COLS = `id, user_id AS "userId", amount, pay_amount AS "payAmount", created_at AS "createdAt", expires_at AS "expiresAt"`;
 
 export async function createCardInvoice(userId: number, amount: number): Promise<CardInvoice | { error: string }> {
   return withTx(async (c) => {
@@ -72,14 +73,14 @@ async function fetchDeposits(since: number): Promise<Deposit[]> {
 }
 
 /** اتصال یک واریز بانکی به درخواست؛ هر تراکنش بانک و هر درخواست فقط یک بار */
-async function settle(dep: Deposit, refPercent: number): Promise<ApprovedPayment | null> {
+async function settle(dep: Deposit, refPercent: number): Promise<(ApprovedPayment & { invoice: { id: number; createdAt: Date } }) | null> {
   if (dep.rial % 10 !== 0) return null;
   return withTx(async (c) => {
     await c.query("SELECT pg_advisory_xact_lock(hashtext('card_invoices'))");
     if ((await c.query("SELECT 1 FROM card_invoices WHERE bank_tx_id=$1", [dep.id])).rowCount) return null;
     const inv = (
-      await c.query<{ id: number; user_id: number; pay_amount: number }>(
-        `SELECT id, user_id, pay_amount FROM card_invoices
+      await c.query<{ id: number; user_id: number; pay_amount: number; created_at: Date }>(
+        `SELECT id, user_id, pay_amount, created_at FROM card_invoices
           WHERE status='waiting' AND pay_amount=$1
             AND to_timestamp($2) BETWEEN created_at - interval '1 minute' AND expires_at
           ORDER BY id LIMIT 1 FOR UPDATE`,
@@ -91,7 +92,8 @@ async function settle(dep: Deposit, refPercent: number): Promise<ApprovedPayment
       await c.query<{ id: number }>("INSERT INTO payments (user_id, amount) VALUES ($1,$2) RETURNING id", [inv.user_id, inv.pay_amount])
     ).rows[0]!.id;
     await c.query("UPDATE card_invoices SET status='paid', bank_tx_id=$2, payment_id=$3, paid_at=now() WHERE id=$1", [inv.id, dep.id, pid]);
-    return applyApprovalTx(c, pid, refPercent);
+    const done = await applyApprovalTx(c, pid, refPercent);
+    return done && { ...done, invoice: { id: inv.id, createdAt: inv.created_at } };
   });
 }
 
@@ -121,10 +123,13 @@ export async function reconcileCards(api: Api): Promise<number> {
       const out = await settle(dep, refPercent);
       if (!out) continue;
       credited++;
-      await api.sendMessage(out.p.user_id, `✅ واریز شما تأیید شد و حساب ${fmt(out.p.amount)} تومان شارژ شد.`).catch(() => {});
+      await sendReceipt(api, out.p.user_id, {
+        kind: "card", id: out.invoice.id, amount: out.p.amount, createdAt: out.invoice.createdAt,
+        paid: { at: new Date(dep.at * 1000), code: codes.deposit(out.p.id) },
+      }).catch((e) => console.error("card receipt failed", e));
       if (out.ref && out.bonus > 0) await api.sendMessage(out.ref, `🎉 مبلغ ${fmt(out.bonus)} تومان پورسانت زیرمجموعه به حساب شما اضافه شد.`).catch(() => {});
       void (async () =>
-        report(api, "finance", `✅ <b>واریز کارت‌به‌کارت (خودکار)</b> — کد <code>${codes.deposit(out.p.id)}</code>\n🕒 ${stamp()}\n💵 مبلغ: <b>${fmt(out.p.amount)}</b> تومان\n${await payerInfo(out.p.user_id)}` +
+        report(api, "finance", `✅ <b>واریز کارت‌به‌کارت (خودکار)</b> — کد <code>${codes.deposit(out.p.id)}</code>\n🕒 ${stamp()}\n🧾 فاکتور: <code>${invoiceNo("card", out.invoice.id)}</code>\n💵 مبلغ: <b>${fmt(out.p.amount)}</b> تومان\n${await payerInfo(out.p.user_id)}` +
           (out.ref && out.bonus > 0 ? `\n🎁 پورسانت معرف <code>${out.ref}</code>: ${fmt(out.bonus)} تومان` : "")))().catch(() => {});
     }
   }

@@ -3,8 +3,9 @@ import { codes, payerInfo, report, stamp } from "./adminGroup";
 import { config } from "./config";
 import { query, queryOne, withTx } from "./db";
 import { applyApprovalTx } from "./payments";
+import { invoiceNo, sendReceipt } from "./receipt";
 import { getSettings } from "./settings";
-import { createInvoice, getInvoice, payUrl, zypherConfigured, zypherTestMode } from "./zypher";
+import { INVOICE_SECONDS, createInvoice, getInvoice, payUrl, zypherConfigured, zypherTestMode } from "./zypher";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 
@@ -14,7 +15,7 @@ export async function cryptoAvailable(userId: number): Promise<boolean> {
   return !zypherTestMode() || config.admins.includes(userId);
 }
 
-export async function createCryptoTopup(userId: number, amount: number): Promise<{ id: number; url: string; usd: string } | { error: string }> {
+export async function createCryptoTopup(userId: number, amount: number): Promise<{ id: number; url: string; usd: string; createdAt: Date; expiresAt: Date } | { error: string }> {
   if (!(await cryptoAvailable(userId))) return { error: "پرداخت کریپتو فعلاً غیرفعال است." };
   const recent = await queryOne<{ n: number }>(
     "SELECT count(*)::int AS n FROM zypher_invoices WHERE user_id=$1 AND created_at > now() - interval '10 minutes'",
@@ -24,15 +25,15 @@ export async function createCryptoTopup(userId: number, amount: number): Promise
 
   const { usdtRate } = await getSettings();
   const usd = (Math.ceil((amount * 100) / usdtRate) / 100).toFixed(2);
-  const row = (await queryOne<{ id: number }>(
-    "INSERT INTO zypher_invoices (user_id, amount, fiat_usd) VALUES ($1,$2,$3) RETURNING id",
+  const row = (await queryOne<{ id: number; created_at: Date }>(
+    "INSERT INTO zypher_invoices (user_id, amount, fiat_usd) VALUES ($1,$2,$3) RETURNING id, created_at",
     [userId, amount, usd],
   ))!;
   try {
     const inv = await createInvoice({ fiatAmount: usd, orderId: `tp-${row.id}` });
     const url = payUrl(inv.paymentUrl);
     await query("UPDATE zypher_invoices SET invoice_id=$1 WHERE id=$2", [inv.id, row.id]);
-    return { id: row.id, url, usd };
+    return { id: row.id, url, usd, createdAt: row.created_at, expiresAt: new Date(row.created_at.getTime() + INVOICE_SECONDS * 1000) };
   } catch (e) {
     console.error("zypher create invoice failed", e);
     await query("UPDATE zypher_invoices SET status='failed' WHERE id=$1", [row.id]);
@@ -47,8 +48,8 @@ export type SettleResult = "credited" | "already" | "waiting" | "underpaid" | "e
  * مشترک بین وبهوک، دکمه‌ی «بررسی پرداخت» و cron.
  */
 export async function settleInvoice(api: Api, invoiceId: string): Promise<SettleResult> {
-  const row = await queryOne<{ id: number; user_id: number; amount: number; fiat_usd: string; status: string }>(
-    "SELECT id, user_id, amount, fiat_usd, status FROM zypher_invoices WHERE invoice_id=$1",
+  const row = await queryOne<{ id: number; user_id: number; amount: number; fiat_usd: string; status: string; created_at: Date }>(
+    "SELECT id, user_id, amount, fiat_usd, status, created_at FROM zypher_invoices WHERE invoice_id=$1",
     [invoiceId],
   );
   if (!row) return "unknown";
@@ -78,7 +79,11 @@ export async function settleInvoice(api: Api, invoiceId: string): Promise<Settle
   });
   if (!out) return "already";
 
-  await api.sendMessage(out.p.user_id, `✅ پرداخت کریپتو تأیید شد و حساب شما ${fmt(out.p.amount)} تومان شارژ شد.`).catch(() => {});
+  // ساعت پرداخت = لحظه‌ی تأیید (API زمان تراکنش نمی‌دهد)
+  await sendReceipt(api, out.p.user_id, {
+    kind: "crypto", id: row.id, amount: out.p.amount, usd: row.fiat_usd, createdAt: row.created_at,
+    paid: { at: new Date(), code: codes.deposit(out.p.id) },
+  }).catch((e) => console.error("crypto receipt failed", e));
   if (out.ref && out.bonus > 0) {
     await api.sendMessage(out.ref, `🎉 مبلغ ${fmt(out.bonus)} تومان پورسانت زیرمجموعه به حساب شما اضافه شد.`).catch(() => {});
   }
@@ -88,7 +93,7 @@ export async function settleInvoice(api: Api, invoiceId: string): Promise<Settle
       "finance",
       `🪙 <b>واریز کریپتو (Zypher)</b> — کد <code>${codes.deposit(out.p.id)}</code>\n🕒 ${stamp()}\n` +
         `💵 مبلغ: <b>${fmt(out.p.amount)}</b> تومان (${row.fiat_usd} USD)\n${await payerInfo(out.p.user_id)}\n` +
-        `🧾 فاکتور: <code>${invoiceId}</code>`,
+        `🧾 فاکتور: <code>${invoiceNo("crypto", row.id)}</code>\n🔗 Zypher: <code>${invoiceId}</code>`,
     ))().catch(() => {});
   return "credited";
 }

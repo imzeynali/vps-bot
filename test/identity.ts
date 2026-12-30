@@ -42,7 +42,7 @@ async function main() {
   const msg = () => ({ message_id: 5, date: 0, chat: { id, type: "private" }, text: "m" });
   const cb = async (data: string) => { out.length = 0; await bot.handleUpdate({ update_id: n++, callback_query: { id: String(n), from: from(), chat_instance: "x", data, message: msg() } } as any); };
   const say = async (text: string) => { out.length = 0; await bot.handleUpdate({ update_id: n++, message: { ...msg(), message_id: n, from: from(), text } } as any); };
-  const text = () => out.map((o) => o.payload.text ?? o.payload.rich_message?.html ?? "").join("\n");
+  const text = () => out.map((o) => o.payload.text ?? o.payload.caption ?? o.payload.rich_message?.html ?? "").join("\n");
   const buttons = () => out.flatMap((o) => (o.payload.reply_markup?.inline_keyboard ?? []).flat()).map((b: any) => b.callback_data);
   const row = () => queryOne<any>("SELECT * FROM user_identity WHERE user_id=$1", [id]);
   const fill = async (mobile = "۰۹۳۶۹۵۵۰۵۶۹") => { await say("محمد باقری"); await say("0084575948"); await say(mobile); };

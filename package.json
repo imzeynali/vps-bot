@@ -53,6 +53,7 @@
     "test": "npm run test:virt && npm run test:admin && npm run test:dc && npm run test:cgi && npm run test:cgimenu && npm run test:upcloudmenu && npm run test:xzonemenu && npm run test:h3chttp && npm run test:virtua && npm run test:upcloud && npm run test:xzone && npm run test:apiadmin && npm run test:rich && npm run test:wallet && npm run test:zypher && npm run test:blucard && npm run test:identity && npm run test:irantraffic"
   },
   "dependencies": {
+    "@napi-rs/canvas": "0.1.65",
     "grammy": "^1.30.0",
     "lucide-react": "^1.94.0",
     "next": "^15.0.0",

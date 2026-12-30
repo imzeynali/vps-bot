@@ -22,7 +22,7 @@ const secure = [
   { key: "Content-Security-Policy", value: csp },
 ];
 const nextConfig = {
-  serverExternalPackages: ["pg"],
+  serverExternalPackages: ["pg", "@napi-rs/canvas"],
   async headers() {
     // پنل مدیریت: بدون کش، بدون ایندکس، فقط داخل قاب تلگرام
     return [{ source: "/admin/:path*", headers: secure }, { source: "/admin", headers: secure }, { source: "/api/admin/:path*", headers: secure }];
