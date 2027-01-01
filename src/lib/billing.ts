@@ -7,6 +7,7 @@ import { codes, esc, payerInfo, report, reportError, stamp } from "./adminGroup"
 import { maybeSendServerReport } from "./serverReport";
 import { pollAllIranTraffic } from "./iranTraffic";
 import { tagLedger } from "./ledger";
+import { enforceMinBalance } from "./lowBalance";
 
 const n = (x: number) => x.toLocaleString("en-US");
 const TZ = "Asia/Tehran";
@@ -145,6 +146,7 @@ async function billingRun(api: Api): Promise<BillingSummary> {
   await warnUpcoming(api).catch((e) => console.error("warnUpcoming error", e));
   await maybeSendServerReport(api).catch((e) => console.error("server report error", e));
   await pollAllIranTraffic(api).catch((e) => console.error("traffic poll error", e)); // ترافیک سرورهای ایران: قرائت + کسر بعد از ۱۰ گیگ هدیه
+  await enforceMinBalance(api).catch((e) => console.error("min balance enforcement error", e));
 
   const due = await query<{ id: number; mode: string }>(
     `SELECT id, billing_mode AS mode FROM services

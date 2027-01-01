@@ -31,6 +31,7 @@ await query("TRUNCATE services, locations, os_templates RESTART IDENTITY CASCADE
 await query("DELETE FROM balance_adjustments");
 await query("DELETE FROM plans WHERE virt_plid IS NOT NULL");
 await query("DELETE FROM users WHERE id IN (555, 999)");
+await query("INSERT INTO settings (key,value) VALUES ('min_topup','0') ON CONFLICT (key) DO UPDATE SET value='0'"); // قانون حداقل شارژ جدا تست می‌شود (test/low-balance.ts)
 await query("INSERT INTO users (id, username, balance) VALUES (555,'buyer',100000),(999,'adm',0)");
 await query("INSERT INTO locations (key,title,serid) VALUES ('iran','🇮🇷 ایران',1)");
 await query("INSERT INTO os_templates (key,name,osid) VALUES ('u22','Ubuntu 22.04',11),('d12','Debian 12',12)");

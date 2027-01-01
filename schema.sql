@@ -345,3 +345,6 @@ CREATE TABLE IF NOT EXISTS card_invoices (
 CREATE INDEX IF NOT EXISTS idx_card_invoices_open ON card_invoices(status, pay_amount);
 -- تنظیمات روش قدیمی کارت‌به‌کارت (رسید + تأیید دستی)
 DELETE FROM settings WHERE key IN ('card_number', 'card_owner');
+
+-- مهلت حذف به‌دلیل موجودی کمتر از حداقل شارژ
+ALTER TABLE services ADD COLUMN IF NOT EXISTS lowbal_delete_at TIMESTAMPTZ;
